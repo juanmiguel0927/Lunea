@@ -1,28 +1,54 @@
 (() => {
+    'use strict';
+
     const CLIENT_ID = '214936210327-bh677e8plf7tkr0e5hfti43b5i9fl0jv.apps.googleusercontent.com';
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
     const DB_KEY = 'lunea_master_db';
-    const BACKUP_NAME = 'respaldo_lunea.json';
+    const LEGACY_BACKUP_NAME = 'respaldo_lunea.json';
+    const BACKUP_PREFIX = 'respaldo_lunea_';
     const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
     const ACCOUNT_KEY = 'lunea_drive_account_email';
     const AUTO_SYNC_KEY = 'lunea_drive_auto_sync';
+    const ENCRYPTION_ENABLED_KEY = 'lunea_drive_encryption_enabled';
+    const LAST_BACKUP_KEY = 'lunea_drive_last_backup';
+    const LOCAL_PRE_RESTORE_KEY = 'lunea_drive_pre_restore_backup';
+    const MAX_BACKUPS = 10;
 
     let accessToken = null;
     let tokenExpiresAt = 0;
     let tokenClient = null;
     let tokenRequest = null;
     let selectedEmail = '';
+    let encryptionPassphrase = '';
+    let accountNeedsEncryptionCheck = false;
     let autoSyncEnabled = false;
     let isSaving = false;
     let saveQueued = false;
     let saveTimer = null;
     let retryDelayMs = 3000;
+    let pendingPreview = null;
     let statusMessage = 'Google Drive no está conectado.';
 
     function setStatus(message) {
         statusMessage = message;
         const statusElement = document.getElementById('driveStatus');
         if (statusElement) statusElement.textContent = message;
+    }
+
+    function updateSecurityDisplay() {
+        const statusElement = document.getElementById('driveEncryptionStatus');
+        if (statusElement) statusElement.textContent = window.getDriveEncryptionStatus();
+        const backupElement = document.getElementById('driveLastBackup');
+        if (backupElement) backupElement.textContent = window.getDriveLastBackup();
+        updateLocalRecoveryButton();
+    }
+
+    function updateLocalRecoveryButton() {
+        const button = document.getElementById('recoverLocalBackupButton');
+        if (!button) return;
+        const hasBackup = Boolean(localStorage.getItem(LOCAL_PRE_RESTORE_KEY));
+        button.classList.toggle('hidden', !hasBackup);
+        if (hasBackup) button.textContent = 'Recuperar copia local anterior';
     }
 
     function setAccountDisplay(account) {
@@ -36,7 +62,6 @@
 
     function loadGIS() {
         if (hasGIS()) return Promise.resolve();
-
         const script = Array.from(document.scripts).find(item => item.src === GIS_SCRIPT_URL);
         if (!script) return Promise.reject(new Error('No se encontró el script de Google Identity Services.'));
 
@@ -53,7 +78,6 @@
                 clearTimeout(timeout);
                 reject(new Error('No se pudo cargar Google Identity Services.'));
             };
-
             script.addEventListener('load', onLoad, { once: true });
             script.addEventListener('error', onError, { once: true });
             if (hasGIS()) onLoad();
@@ -112,8 +136,8 @@
 
     async function ensureAccessToken(silent) {
         if (accessToken && Date.now() < tokenExpiresAt - 30000) return accessToken;
-        if (silent && !localStorage.getItem(ACCOUNT_KEY)) {
-            throw new Error('Conecta una cuenta de Google para activar el respaldo automático.');
+        if (!localStorage.getItem(ACCOUNT_KEY)) {
+            throw new Error('Conecta una cuenta de Google para usar el respaldo en Drive.');
         }
         await loadGIS();
         return requestAccessToken(silent ? '' : 'select_account');
@@ -146,26 +170,39 @@
             const user = await response.json();
             return typeof user.email === 'string' ? user.email : '';
         } catch (error) {
-            console.warn('Google no permitió consultar el correo con el permiso drive.file:', error);
+            console.warn('Google no devolvió el correo con el permiso exclusivo drive.file:', error);
             return '';
         }
     }
 
-    async function findBackup() {
-        const query = `name='${BACKUP_NAME}' and trashed=false`;
-        const params = new URLSearchParams({
-            q: query,
-            fields: 'files(id,name)',
-            pageSize: '10',
-            orderBy: 'modifiedTime desc'
-        });
-        const response = await authenticatedFetch(`https://www.googleapis.com/drive/v3/files?${params}`);
-        const result = await response.json();
-        if (!Array.isArray(result.files)) throw new Error('La respuesta de búsqueda de Drive no es válida.');
-        return result.files[0] || null;
+    async function listBackups() {
+        const files = [];
+        let pageToken = '';
+        do {
+            const params = new URLSearchParams({
+                q: `trashed=false and (name='${LEGACY_BACKUP_NAME}' or name contains '${BACKUP_PREFIX}')`,
+                fields: 'nextPageToken,files(id,name,modifiedTime,size,mimeType)',
+                pageSize: '100',
+                orderBy: 'modifiedTime desc'
+            });
+            if (pageToken) params.set('pageToken', pageToken);
+            const response = await authenticatedFetch(`https://www.googleapis.com/drive/v3/files?${params}`);
+            const result = await response.json();
+            if (!Array.isArray(result.files)) throw new Error('La respuesta de búsqueda de Drive no es válida.');
+            files.push(...result.files);
+            pageToken = result.nextPageToken || '';
+        } while (pageToken);
+        return files;
     }
 
-    async function uploadBackup(contents, existingFile) {
+    async function downloadBackup(file) {
+        const response = await authenticatedFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}?alt=media`
+        );
+        return response.text();
+    }
+
+    async function uploadBackup(contents, name, existingFile) {
         if (existingFile) {
             await authenticatedFetch(
                 `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFile.id)}?uploadType=media`,
@@ -179,7 +216,7 @@
         }
 
         const boundary = `lunea_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-        const metadata = JSON.stringify({ name: BACKUP_NAME, mimeType: 'application/json' });
+        const metadata = JSON.stringify({ name, mimeType: 'application/json' });
         const multipartBody = `--${boundary}\r\n` +
             'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
             `${metadata}\r\n--${boundary}\r\n` +
@@ -197,22 +234,290 @@
         if (!result.id) throw new Error('Drive no confirmó la creación del archivo de respaldo.');
     }
 
+    async function pruneOldBackups() {
+        const files = await listBackups();
+        files.sort((left, right) => String(right.modifiedTime || '').localeCompare(String(left.modifiedTime || '')));
+        for (const file of files.slice(MAX_BACKUPS)) {
+            await authenticatedFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}`, {
+                method: 'DELETE'
+            });
+        }
+    }
+
+    function localDateKey() {
+        const date = new Date();
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    }
+
+    function requireBackupCrypto() {
+        if (!window.LuneaBackupCrypto) throw new Error('No se cargó el módulo de cifrado de respaldos.');
+        return window.LuneaBackupCrypto;
+    }
+
     async function saveCurrentDatabase() {
+        if (!encryptionPassphrase) throw new Error('Desbloquea el cifrado antes de guardar automáticamente.');
+        const crypto = requireBackupCrypto();
         const contents = localStorage.getItem(DB_KEY);
         if (contents === null) throw new Error('No se encontraron datos locales para respaldar.');
-        const parsed = JSON.parse(contents);
-        if (!parsed || !Array.isArray(parsed.users) || parsed.users.length === 0) {
-            throw new Error('Los datos locales no tienen usuarios válidos; no se subieron.');
+        crypto.parseDatabase(contents);
+
+        const name = `${BACKUP_PREFIX}${localDateKey()}.json`;
+        const files = await listBackups();
+        const existing = files.find(file => file.name === name) || null;
+        const encryptedContents = await crypto.encrypt(contents, encryptionPassphrase);
+        await uploadBackup(encryptedContents, name, existing);
+        await pruneOldBackups();
+
+        localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString());
+        updateSecurityDisplay();
+    }
+
+    async function verifyEncryptedBackup(files) {
+        const crypto = requireBackupCrypto();
+        for (const file of files) {
+            const contents = await downloadBackup(file);
+            if (crypto.isEncryptedBackup(contents)) return { file, contents };
+        }
+        return null;
+    }
+
+    function askForNewPassphrase() {
+        const first = prompt('Crea una contraseña para cifrar los respaldos (mínimo 12 caracteres). No la guardaremos.');
+        if (first === null) return null;
+        if (first.length < 12) throw new Error('La contraseña debe tener al menos 12 caracteres.');
+        const confirmation = prompt('Vuelve a escribir la contraseña para confirmarla.');
+        if (confirmation === null) return null;
+        if (first !== confirmation) throw new Error('Las contraseñas no coinciden.');
+        return first;
+    }
+
+    async function configureEncryption() {
+        await ensureAccessToken(true);
+        const crypto = requireBackupCrypto();
+        const files = await listBackups();
+        const encryptedBackup = await verifyEncryptedBackup(files);
+
+        if (encryptedBackup) {
+            let passphrase = encryptionPassphrase || prompt('Introduce la contraseña de un respaldo cifrado de esta cuenta.');
+            if (passphrase === null) return false;
+            let contents;
+            try {
+                contents = await crypto.decrypt(encryptedBackup.contents, passphrase);
+            } catch (error) {
+                if (!encryptionPassphrase) throw error;
+                passphrase = prompt('La contraseña de la sesión no coincide con esta cuenta. Introduce la contraseña de su respaldo.');
+                if (passphrase === null) return false;
+                contents = await crypto.decrypt(encryptedBackup.contents, passphrase);
+            }
+            crypto.parseDatabase(contents);
+            encryptionPassphrase = passphrase;
+        } else {
+            const passphrase = askForNewPassphrase();
+            if (passphrase === null) return false;
+            const testContents = JSON.stringify({ users: [{ id: 'check' }] });
+            const encryptedTest = await crypto.encrypt(testContents, passphrase);
+            await crypto.decrypt(encryptedTest, passphrase);
+            encryptionPassphrase = passphrase;
         }
 
-        const existingFile = await findBackup();
-        await uploadBackup(contents, existingFile);
+        accountNeedsEncryptionCheck = false;
+        localStorage.setItem(ENCRYPTION_ENABLED_KEY, 'true');
+        autoSyncEnabled = true;
+        localStorage.setItem(AUTO_SYNC_KEY, 'true');
+        updateSecurityDisplay();
+        setStatus('Cifrado listo en esta sesión. El guardado automático está activado.');
+        return true;
     }
 
-    async function silentlyReconnect() {
-        await loadGIS();
-        await requestAccessToken('');
+    async function decodeBackup(file, rawContents) {
+        const crypto = requireBackupCrypto();
+        let contents = rawContents;
+        if (crypto.isEncryptedBackup(contents)) {
+            let passphrase = encryptionPassphrase;
+            if (!passphrase) {
+                passphrase = prompt('Introduce la contraseña para descifrar este respaldo.');
+                if (passphrase === null) throw new Error('Se canceló la lectura del respaldo.');
+            }
+            try {
+                contents = await crypto.decrypt(contents, passphrase);
+            } catch (error) {
+                if (!encryptionPassphrase) throw error;
+                passphrase = prompt('La contraseña de la sesión no coincide. Introduce la contraseña de este respaldo.');
+                if (passphrase === null) throw new Error('Se canceló la lectura del respaldo.');
+                contents = await crypto.decrypt(rawContents, passphrase);
+            }
+            const database = crypto.parseDatabase(contents);
+            encryptionPassphrase = passphrase;
+            accountNeedsEncryptionCheck = false;
+            localStorage.setItem(ENCRYPTION_ENABLED_KEY, 'true');
+            updateSecurityDisplay();
+            return { database, contents };
+        }
+        const database = crypto.parseDatabase(contents);
+        if (file.name === LEGACY_BACKUP_NAME || !crypto.isEncryptedBackup(rawContents)) {
+            setStatus('Respaldo antiguo sin cifrar. La copia local se conservará antes de restaurar.');
+        }
+        return { database, contents };
     }
+
+    function renderBackupList(files, selectedId) {
+        const select = document.getElementById('driveBackupSelect');
+        if (!select) return;
+        select.replaceChildren();
+        if (files.length === 0) {
+            const empty = document.createElement('option');
+            empty.value = '';
+            empty.textContent = 'No hay versiones en esta cuenta';
+            select.appendChild(empty);
+            return;
+        }
+        const promptOption = document.createElement('option');
+        promptOption.value = '';
+        promptOption.textContent = 'Selecciona una versión';
+        select.appendChild(promptOption);
+        for (const file of files) {
+            const option = document.createElement('option');
+            option.value = file.id;
+            const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('es-ES') : 'fecha desconocida';
+            option.textContent = `${file.name} — ${modified}`;
+            select.appendChild(option);
+        }
+        if (selectedId && files.some(file => file.id === selectedId)) select.value = selectedId;
+    }
+
+    window.actualizarListaRespaldosDrive = async () => {
+        try {
+            await ensureAccessToken(true);
+            setStatus('Cargando versiones de respaldo…');
+            const selectedId = document.getElementById('driveBackupSelect')?.value || '';
+            const files = await listBackups();
+            renderBackupList(files, selectedId);
+            pendingPreview = null;
+            window.limpiarVistaPreviaDrive();
+            if (files[0] && files[0].modifiedTime) {
+                localStorage.setItem(LAST_BACKUP_KEY, files[0].modifiedTime);
+                updateSecurityDisplay();
+            }
+            setStatus(files.length
+                ? `Se encontraron ${files.length} versiones de respaldo.`
+                : 'No hay respaldos en esta cuenta de Google Drive.');
+            return files;
+        } catch (error) {
+            console.error('Error al listar versiones de Drive:', error);
+            setStatus(`No se pudieron cargar las versiones: ${error.message}`);
+            return null;
+        }
+    };
+
+    window.limpiarVistaPreviaDrive = () => {
+        pendingPreview = null;
+        const preview = document.getElementById('driveBackupPreview');
+        if (preview) {
+            preview.textContent = '';
+            preview.classList.add('hidden');
+        }
+    };
+
+    window.previsualizarRespaldoDrive = async () => {
+        try {
+            await ensureAccessToken(true);
+            const select = document.getElementById('driveBackupSelect');
+            const fileId = select?.value;
+            if (!fileId) throw new Error('Selecciona una versión de respaldo.');
+            const file = (await listBackups()).find(item => item.id === fileId);
+            if (!file) throw new Error('La versión seleccionada ya no está disponible en Drive.');
+            setStatus('Descargando y validando la vista previa…');
+            const rawContents = await downloadBackup(file);
+            const decoded = await decodeBackup(file, rawContents);
+            const database = decoded.database;
+            const userNames = database.users.map(user => user.name || 'Usuario sin nombre');
+            const logCount = database.users.reduce((total, user) => total + Object.keys(user.logs || {}).length, 0);
+            const periodCount = database.users.reduce((total, user) => total + (user.periodHistory || []).length, 0);
+            pendingPreview = { fileId, fileName: file.name, contents: decoded.contents };
+
+            const preview = document.getElementById('driveBackupPreview');
+            if (preview) {
+                preview.textContent = `Versión: ${file.name}. Usuarios: ${userNames.join(', ')}. Registros diarios: ${logCount}. Inicios de periodo: ${periodCount}.`;
+                preview.classList.remove('hidden');
+            }
+            setStatus('Vista previa validada. Los datos locales siguen sin cambios.');
+        } catch (error) {
+            console.error('Error al previsualizar respaldo:', error);
+            setStatus(`No se pudo previsualizar: ${error.message}`);
+        }
+    };
+
+    async function preserveLocalDataBeforeRestore(contents) {
+        const crypto = requireBackupCrypto();
+        crypto.parseDatabase(contents);
+        if (!encryptionPassphrase || accountNeedsEncryptionCheck) {
+            const configured = await configureEncryption();
+            if (!configured || !encryptionPassphrase) {
+                throw new Error('No se pudo desbloquear el cifrado; los datos actuales no se reemplazaron.');
+            }
+        }
+        const encryptedContents = await crypto.encrypt(contents, encryptionPassphrase);
+        const name = `${BACKUP_PREFIX}pre-restauracion_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        await uploadBackup(encryptedContents, name, null);
+        await pruneOldBackups();
+
+        try {
+            const safetyBackup = JSON.stringify({ savedAt: new Date().toISOString(), contents });
+            localStorage.setItem(LOCAL_PRE_RESTORE_KEY, safetyBackup);
+            updateLocalRecoveryButton();
+        } catch (error) {
+            console.warn('No se pudo guardar una copia local previa a la restauración:', error);
+            const continueRestore = confirm('La copia cifrada previa quedó en Google Drive, pero no cupo una segunda copia local. ¿Continuar de todos modos?');
+            if (!continueRestore) {
+                throw new Error('Restauración cancelada; los datos locales siguen intactos y la copia previa quedó guardada en Drive.');
+            }
+        }
+    }
+
+    window.restaurarDesdeDrive = async () => {
+        if (isSaving) {
+            setStatus('Espera a que termine el respaldo antes de restaurar.');
+            return;
+        }
+        try {
+            const selectedId = document.getElementById('driveBackupSelect')?.value;
+            if (!selectedId) throw new Error('Selecciona una versión y pulsa Vista previa antes de restaurar.');
+            if (!pendingPreview || pendingPreview.fileId !== selectedId) {
+                throw new Error('Primero valida la versión seleccionada con Vista previa.');
+            }
+            if (!confirm(`Se guardará una copia de los datos actuales en este dispositivo y en Drive antes de reemplazarlos por "${pendingPreview.fileName}". ¿Continuar?`)) {
+                setStatus('Restauración cancelada; los datos locales no se modificaron.');
+                return;
+            }
+
+            setStatus('Protegiendo los datos actuales antes de restaurar…');
+            await preserveLocalDataBeforeRestore(localStorage.getItem(DB_KEY));
+            localStorage.setItem(DB_KEY, pendingPreview.contents);
+            localStorage.setItem(AUTO_SYNC_KEY, 'true');
+            setStatus('Versión restaurada. Recargando la aplicación…');
+            location.reload();
+        } catch (error) {
+            console.error('Error al restaurar desde Google Drive:', error);
+            setStatus(`No se pudo restaurar; los datos locales siguen intactos: ${error.message}`);
+        }
+    };
+
+    window.restaurarCopiaLocalPrevia = () => {
+        try {
+            const rawBackup = localStorage.getItem(LOCAL_PRE_RESTORE_KEY);
+            if (!rawBackup) throw new Error('No hay una copia local anterior disponible.');
+            const backup = JSON.parse(rawBackup);
+            requireBackupCrypto().parseDatabase(backup.contents);
+            const savedAt = backup.savedAt ? new Date(backup.savedAt).toLocaleString('es-ES') : 'fecha desconocida';
+            if (!confirm(`Se recuperará la copia local guardada antes de la última restauración (${savedAt}). ¿Continuar?`)) return;
+            localStorage.setItem(DB_KEY, backup.contents);
+            localStorage.removeItem(LOCAL_PRE_RESTORE_KEY);
+            location.reload();
+        } catch (error) {
+            console.error('Error al recuperar la copia local anterior:', error);
+            setStatus(`No se pudo recuperar la copia local: ${error.message}`);
+        }
+    };
 
     window.conectarGoogleDrive = async () => {
         if (isSaving) {
@@ -220,6 +525,7 @@
             return;
         }
         autoSyncEnabled = false;
+        accountNeedsEncryptionCheck = true;
         localStorage.removeItem(AUTO_SYNC_KEY);
         clearTimeout(saveTimer);
         try {
@@ -228,25 +534,20 @@
                 await loadGIS();
                 return;
             }
-
             setStatus('Selecciona tu cuenta de Google…');
             await requestAccessToken('select_account');
             selectedEmail = await getSelectedEmail();
             const savedEmail = selectedEmail || 'Cuenta Google vinculada';
             localStorage.setItem(ACCOUNT_KEY, savedEmail);
             setAccountDisplay(savedEmail);
-            const existingBackup = await findBackup();
-            const accountText = selectedEmail ? ` Cuenta: ${selectedEmail}.` : ' Cuenta conectada; Google no devolvió el correo con el permiso drive.file.';
-            const backupText = existingBackup
-                ? ` Se encontró ${BACKUP_NAME}; elige restaurar o subir para confirmar qué datos conservar.`
-                : ' Aún no hay respaldo en esta cuenta.';
-            setStatus(`Google Drive conectado.${accountText}${backupText}`);
-
-            if (!existingBackup) {
-                autoSyncEnabled = true;
-                localStorage.setItem(AUTO_SYNC_KEY, 'true');
-                await window.guardarEnDrive(true);
-            }
+            const backups = await window.actualizarListaRespaldosDrive();
+            const emailText = selectedEmail
+                ? ` Cuenta: ${selectedEmail}.`
+                : ' Google no devolvió el correo con el permiso exclusivo drive.file.';
+            const backupText = backups === null
+                ? ' No se pudieron consultar las versiones; revisa la autorización de Drive.'
+                : ' Desbloquea el cifrado para activar el respaldo automático.';
+            setStatus(`Google Drive conectado.${emailText}${backupText}`);
         } catch (error) {
             accessToken = null;
             tokenExpiresAt = 0;
@@ -256,16 +557,29 @@
         }
     };
 
+    window.configurarCifradoDrive = async () => {
+        try {
+            setStatus('Verificando los respaldos cifrados de la cuenta…');
+            const configured = await configureEncryption();
+            if (!configured) setStatus('Configuración de cifrado cancelada.');
+            else window.programarGuardadoDrive();
+        } catch (error) {
+            console.error('No se pudo configurar el cifrado de Drive:', error);
+            setStatus(`No se pudo configurar el cifrado: ${error.message}`);
+        }
+    };
+
     window.guardarEnDrive = async (silencioso = false) => {
         try {
-            if (silencioso && !autoSyncEnabled && localStorage.getItem(AUTO_SYNC_KEY) !== 'true') return;
-            if (!accessToken || Date.now() >= tokenExpiresAt - 30000) {
-                if (silencioso && !localStorage.getItem(ACCOUNT_KEY)) return;
-                if (silencioso) await silentlyReconnect();
-                else {
-                    setStatus('La sesión de Google venció; pulsa Conectar para autorizar otra vez.');
+            if (silencioso && (!autoSyncEnabled || localStorage.getItem(AUTO_SYNC_KEY) !== 'true')) return;
+            await ensureAccessToken(true);
+            if (!encryptionPassphrase || accountNeedsEncryptionCheck) {
+                if (silencioso) {
+                    setStatus('El respaldo automático está pausado hasta desbloquear el cifrado en esta sesión.');
                     return;
                 }
+                const configured = await configureEncryption();
+                if (!configured) return;
             }
             if (isSaving) {
                 saveQueued = true;
@@ -273,26 +587,19 @@
             }
 
             isSaving = true;
-            if (!silencioso || localStorage.getItem(AUTO_SYNC_KEY) === 'true') {
-                autoSyncEnabled = true;
-                localStorage.setItem(AUTO_SYNC_KEY, 'true');
-            }
-            if (!silencioso) setStatus('Subiendo respaldo JSON a Google Drive…');
-
+            if (!silencioso) setStatus('Cifrando y guardando una versión en Google Drive…');
             do {
                 saveQueued = false;
                 await saveCurrentDatabase();
             } while (saveQueued && accessToken);
 
             retryDelayMs = 3000;
-            if (!silencioso) {
-                const accountText = selectedEmail ? ` (${selectedEmail})` : '';
-                setStatus(`Respaldo actualizado en Google Drive${accountText}. Guardado automático activado.`);
-            }
+            const accountText = selectedEmail ? ` (${selectedEmail})` : '';
+            setStatus(`Respaldo cifrado actualizado en Google Drive${accountText}. Se conservan hasta ${MAX_BACKUPS} versiones.`);
         } catch (error) {
-            console.error('Error al guardar el respaldo en Google Drive:', error);
+            console.error('Error al guardar el respaldo cifrado en Google Drive:', error);
             setStatus(`No se pudo guardar el respaldo: ${error.message}`);
-            if (accessToken && autoSyncEnabled) {
+            if (accessToken && autoSyncEnabled && encryptionPassphrase) {
                 clearTimeout(saveTimer);
                 saveTimer = setTimeout(() => {
                     saveTimer = null;
@@ -302,59 +609,14 @@
             }
         } finally {
             isSaving = false;
-            if (saveQueued && accessToken && autoSyncEnabled) window.programarGuardadoDrive();
-        }
-    };
-
-    window.restaurarDesdeDrive = async () => {
-        if (isSaving) {
-            setStatus('Espera a que termine la subida antes de restaurar.');
-            return;
-        }
-        const resumeAutoSync = autoSyncEnabled;
-        autoSyncEnabled = false;
-        saveQueued = false;
-        clearTimeout(saveTimer);
-        try {
-            await ensureAccessToken(true);
-            setStatus('Buscando respaldo en Google Drive…');
-            const backup = await findBackup();
-            if (!backup) {
-                autoSyncEnabled = resumeAutoSync;
-                setStatus(`No se encontró ${BACKUP_NAME} en la cuenta conectada.`);
-                return;
+            if (saveQueued && accessToken && autoSyncEnabled && encryptionPassphrase) {
+                window.programarGuardadoDrive();
             }
-            const response = await authenticatedFetch(
-                `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(backup.id)}?alt=media`
-            );
-            const contents = await response.text();
-            let parsed;
-            try {
-                parsed = JSON.parse(contents);
-            } catch {
-                throw new Error('El archivo de Drive no contiene JSON válido.');
-            }
-            if (!parsed || !Array.isArray(parsed.users) || parsed.users.length === 0) {
-                throw new Error('El respaldo no contiene una propiedad users con datos válidos.');
-            }
-            if (!confirm('Se reemplazarán los datos de este dispositivo con el respaldo de Google Drive. ¿Continuar?')) {
-                autoSyncEnabled = resumeAutoSync;
-                setStatus('Restauración cancelada; los datos locales no se modificaron.');
-                return;
-            }
-            localStorage.setItem(DB_KEY, contents);
-            localStorage.setItem(AUTO_SYNC_KEY, 'true');
-            setStatus('Respaldo restaurado. Recargando la aplicación…');
-            location.reload();
-        } catch (error) {
-            autoSyncEnabled = resumeAutoSync;
-            console.error('Error al restaurar desde Google Drive:', error);
-            setStatus(`No se pudo restaurar: ${error.message}`);
         }
     };
 
     window.programarGuardadoDrive = () => {
-        if (!autoSyncEnabled || !localStorage.getItem(ACCOUNT_KEY)) return;
+        if (!autoSyncEnabled || !encryptionPassphrase || accountNeedsEncryptionCheck || !localStorage.getItem(ACCOUNT_KEY)) return;
         if (isSaving) {
             saveQueued = true;
             return;
@@ -370,17 +632,32 @@
         accessToken = null;
         tokenExpiresAt = 0;
         selectedEmail = '';
+        encryptionPassphrase = '';
         autoSyncEnabled = false;
         saveQueued = false;
+        pendingPreview = null;
         retryDelayMs = 3000;
         clearTimeout(saveTimer);
         localStorage.removeItem(ACCOUNT_KEY);
         localStorage.removeItem(AUTO_SYNC_KEY);
         setAccountDisplay('');
         setStatus('Google Drive desconectado. Los datos siguen guardándose localmente.');
+        updateSecurityDisplay();
     };
 
     window.getDriveStatus = () => statusMessage;
+    window.getDriveEncryptionStatus = () => {
+        const enabled = localStorage.getItem(ENCRYPTION_ENABLED_KEY) === 'true';
+        if (!enabled) return 'No configurado';
+        if (!encryptionPassphrase) return 'Activo; contraseña pendiente en esta sesión';
+        return accountNeedsEncryptionCheck ? 'Contraseña pendiente de verificar con esta cuenta' : 'Activo y desbloqueado en esta sesión';
+    };
+    window.getDriveLastBackup = () => {
+        const timestamp = localStorage.getItem(LAST_BACKUP_KEY);
+        if (!timestamp) return 'Aún no se ha guardado';
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime()) ? 'Fecha no disponible' : date.toLocaleString('es-ES');
+    };
     window.getDriveAccountHtml = () => {
         let email = '';
         try {
@@ -388,10 +665,9 @@
         } catch (error) {
             console.warn('No se pudo leer la cuenta de Drive guardada:', error);
         }
-        const escapedEmail = String(email || 'Sin cuenta vinculada').replace(/[&<>"']/g, character => ({
+        return String(email || 'Sin cuenta vinculada').replace(/[&<>"']/g, character => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         })[character]);
-        return escapedEmail;
     };
 
     let linkedAccount = '';
@@ -402,17 +678,23 @@
     } catch (error) {
         console.warn('No se pudo recuperar el estado de sincronización de Drive:', error);
     }
+    setAccountDisplay(linkedAccount);
     if (linkedAccount && autoSyncWasEnabled) {
-        silentlyReconnect()
+        autoSyncEnabled = true;
+        accountNeedsEncryptionCheck = true;
+        loadGIS()
+            .then(() => requestAccessToken(''))
             .then(() => {
                 selectedEmail = linkedAccount;
-                autoSyncEnabled = true;
-                setStatus(`Google Drive reconectado${selectedEmail ? ` (${selectedEmail})` : ''}.`);
-                window.guardarEnDrive(true);
+                setStatus(encryptionPassphrase
+                    ? `Google Drive reconectado${selectedEmail ? ` (${selectedEmail})` : ''}.`
+                    : 'Google Drive reconectado. Desbloquea el cifrado para reanudar las copias automáticas.');
+                updateSecurityDisplay();
             })
             .catch(error => {
                 console.info('La autorización silenciosa de Drive requiere reconectar la cuenta:', error);
                 setStatus('Vuelve a conectar Google Drive para reanudar el respaldo automático.');
             });
     }
+    updateSecurityDisplay();
 })();

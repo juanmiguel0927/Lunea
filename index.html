@@ -7,24 +7,52 @@
     <meta name="theme-color" content="#f43f5e">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>Lunea - Tu Guía</title>
+    <title>Lunea - Tu Guía — Juan Miguel Ríos Redondo</title>
+    <link rel="icon" type="image/jpeg" href="ICO.jpeg">
+    <link rel="apple-touch-icon" href="ICO.jpeg">
+    <link rel="manifest" href="manifest.json">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
     
-    <!-- Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tailwind CSS (local offline) -->
+    <script src="vendor/tailwindcss.js"></script>
     <script src="tailwind.config.js"></script>
     
-    <!-- html2pdf para descargas de PDF directas -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- Librerías locales offline para exportación PDF -->
+    <script src="vendor/html2canvas.min.js"></script>
+    <script src="vendor/jspdf.umd.min.js"></script>
 
     <link rel="stylesheet" href="styles.css">
 </head>
 <body class="transition-colors duration-300" id="main-body">
 
+    <!-- ==================== INTRO / PRESENTACIÓN (5s automática) ==================== -->
+    <div id="introOverlay" class="intro-overlay" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+        <div class="intro-card">
+            <div class="intro-logo-wrap">
+                <img src="ICO.jpeg" alt="Logotipo Lunea" class="intro-logo">
+            </div>
+            <span class="intro-badge">Salud · Ciclo · Bienestar</span>
+            <h1 id="introTitle" class="intro-title">Lunea — Tu Guía</h1>
+            <p class="intro-subtitle">
+                Seguimiento privado del ciclo menstrual, fertilidad, bienestar íntimo, embarazo y reportes médicos con respaldo cifrado.
+            </p>
+            <div class="intro-credits">
+                <span class="intro-credits-label">Creado y diseñado por</span>
+                <span class="intro-credits-author">Juan Miguel Ríos Redondo</span>
+            </div>
+            <div class="intro-progress-track" aria-hidden="true">
+                <div id="introProgressBar" class="intro-progress-bar"></div>
+            </div>
+            <p class="intro-hint">Tu espacio privado de bienestar · Cargando Lunea...</p>
+        </div>
+    </div>
+
     <!-- CONTENEDOR PRINCIPAL -->
     <div id="app" class="min-h-screen pb-24 relative"></div>
     <input type="file" id="importFile" class="hidden" accept=".json" onchange="importData(this)">
 
+    <script src="cycle-utils.js"></script>
+    <script src="backup-crypto.js"></script>
     <script src="drive-sync.js"></script>
     <script src="app.js"></script>
 </body>
