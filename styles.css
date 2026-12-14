@@ -1,0 +1,172 @@
+/* Variables de Temas */
+        :root { --theme-50: #fff1f2; --theme-100: #ffe4e4; --theme-200: #fecdd3; --theme-300: #fda4af; --theme-400: #fb7185; --theme-500: #f43f5e; --theme-600: #e11d48; --theme-700: #be123c; --theme-800: #9f1239; --theme-900: #881337; }
+        body.theme-lavender { --theme-50: #f5f3ff; --theme-100: #ede9fe; --theme-200: #ddd6fe; --theme-300: #c4b5fd; --theme-400: #a78bfa; --theme-500: #8b5cf6; --theme-600: #7c3aed; --theme-700: #6d28d9; --theme-800: #5b21b6; --theme-900: #4c1d95; }
+        body.theme-emerald { --theme-50: #ecfdf5; --theme-100: #d1fae5; --theme-200: #a7f3d0; --theme-300: #6ee7b7; --theme-400: #34d399; --theme-500: #10b981; --theme-600: #059669; --theme-700: #047857; --theme-800: #065f46; --theme-900: #064e3b; }
+        body.theme-orange { --theme-50: #fff7ed; --theme-100: #ffedd5; --theme-200: #fed7aa; --theme-300: #fdba74; --theme-400: #fb923c; --theme-500: #f97316; --theme-600: #ea580c; --theme-700: #c2410c; --theme-800: #9a3412; --theme-900: #7c2d12; }
+
+        body { background-color: #f8fafc; color: #1e293b; font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; transition: background-color 0.3s; }
+        .dark body { background-color: #0f172a; color: #f8fafc; }
+        
+        .day-cell:active { transform: scale(0.95); transition: 0.1s; }
+        .hidden { display: none !important; }
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .dark ::-webkit-scrollbar-thumb { background: #475569; }
+        
+        .toggle-checkbox:checked { right: 0; border-color: var(--theme-500); }
+        .toggle-checkbox:checked + .toggle-label { background-color: var(--theme-500); }
+        .key-btn:active { background-color: #e2e8f0; transform: scale(0.95); }
+        .dark .key-btn:active { background-color: #334155; }
+        .privacy-blur { filter: blur(8px) grayscale(50%); pointer-events: none; user-select: none; transition: all 0.3s; }
+        .bar-grow { animation: growUp 0.8s ease-out forwards; transform-origin: bottom; }
+        @keyframes growUp { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+
+html { scroll-behavior: smooth; }
+body { min-width: 320px; overflow-x: hidden; }
+#app { min-height: 100vh; padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+
+.app-header {
+    padding-left: clamp(1rem, 3vw, 2.5rem);
+    padding-right: clamp(1rem, 3vw, 2.5rem);
+}
+
+.page-content {
+    width: 100%;
+    max-width: 1440px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: clamp(1rem, 2.5vw, 2rem) clamp(1rem, 3vw, 2.5rem) 1.5rem;
+}
+
+.calendar-layout,
+.calendar-summary {
+    display: grid;
+    align-content: start;
+    gap: 1rem;
+}
+
+.calendar-card { min-width: 0; }
+.calendar-days > button.day-cell {
+    height: clamp(3.75rem, 5vw, 5.25rem);
+    border-radius: .9rem;
+    transition: transform .15s ease, box-shadow .15s ease;
+}
+.calendar-days > button.day-cell:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 5px 14px rgb(15 23 42 / 9%);
+}
+
+.year-layout { max-width: 1600px; }
+.months-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.year-month-card { min-width: 0; padding: clamp(.5rem, 1vw, 1rem); }
+.year-month-card > div:first-child { font-size: clamp(.75rem, 1vw, .95rem); }
+.year-month-card .month-weekdays > div { font-size: clamp(.45rem, .65vw, .65rem); }
+.year-month-card .month-day { font-size: clamp(.5rem, .75vw, .75rem); }
+
+.settings-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 1rem;
+}
+.settings-layout > div { min-width: 0; margin-bottom: 0; }
+.settings-heading,
+.settings-footer { grid-column: 1 / -1; }
+.settings-heading { align-items: center; }
+.settings-heading h2 { text-align: center; }
+
+.app-navigation {
+    min-height: 4.75rem;
+    padding-bottom: max(1rem, env(safe-area-inset-bottom)) !important;
+}
+.app-navigation button {
+    min-width: 4.5rem;
+    min-height: 3.25rem;
+    justify-content: center;
+}
+
+#app > .p-6.max-w-md.mx-auto {
+    width: min(calc(100% - 2rem), 80rem);
+    max-width: none;
+}
+
+@media (min-width: 640px) {
+    .months-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 768px) {
+    .months-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    #app > .fixed.inset-0.z-50[class*="bg-black/60"] {
+        align-items: center;
+        padding: 2rem;
+    }
+    #app > .fixed.inset-0.z-50[class*="bg-black/60"] > .max-w-sm {
+        width: min(90vw, 760px);
+        max-width: 760px;
+        height: min(88vh, 860px);
+        border-radius: 2rem;
+    }
+}
+
+@media (min-width: 900px) {
+    .calendar-layout {
+        grid-template-columns: minmax(300px, .82fr) minmax(0, 1.18fr);
+        gap: clamp(1.25rem, 2vw, 2rem);
+        align-items: start;
+    }
+    .calendar-summary { gap: 1rem; }
+    .settings-layout {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.25rem;
+    }
+    #app > .p-6.max-w-md.mx-auto {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+        gap: 1.25rem;
+    }
+    #app > .p-6.max-w-md.mx-auto > :last-child { grid-column: 1 / -1; }
+}
+
+@media (min-width: 1200px) {
+    .year-layout .months-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1024px) {
+    #app {
+        padding-bottom: 0 !important;
+        padding-left: 0;
+    }
+    #app.has-app-navigation {
+        padding-left: 5.5rem;
+    }
+    .app-navigation {
+        top: 50%;
+        bottom: auto;
+        left: 1rem;
+        width: 4rem !important;
+        min-height: 0;
+        transform: translateY(-50%);
+        flex-direction: column;
+        justify-content: center;
+        gap: .75rem;
+        padding: .75rem .35rem !important;
+        border: 1px solid rgb(226 232 240 / 90%);
+        border-radius: 1.25rem;
+        box-shadow: 0 12px 32px rgb(15 23 42 / 9%);
+    }
+    .dark .app-navigation { border-color: #334155; }
+    .app-navigation button { min-width: 3rem; width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+    }
+}
