@@ -364,7 +364,14 @@ requestPersistentStorage();
             }
         };
 
-        window.goToToday = () => { state.currentMonth = new Date(); state.viewYear = new Date().getFullYear(); render(); };
+        window.goToToday = () => {
+            state.view = 'calendar';
+            state.selectedDate = null;
+            state.currentMonth = new Date();
+            state.viewYear = new Date().getFullYear();
+            render();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
         window.deleteHistoryItem = (dateStr) => { if(confirm('¿Borrar este inicio de periodo?')) { const u = getUser(); u.periodHistory = u.periodHistory.filter(d => d !== dateStr); recalculateCycleStats(u); save(); } };
         window.exportData = async () => {
             const encryptCheckbox = document.getElementById('encryptManualExport');
@@ -755,7 +762,7 @@ requestPersistentStorage();
             // VISTA PRINCIPAL (HEADER Y NAV)
             const offlineBadgeHtml = isOffline ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800">Offline</span>` : '';
             const installBtnHtml = deferredInstallPrompt ? `<button onclick="installPwaApp()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-theme-500 text-white shadow-sm hover:bg-theme-600 transition">Instalar</button>` : '';
-            html += `<div class="app-header px-6 py-4 flex justify-between items-center bg-white dark:bg-darkCard shadow-sm sticky top-0 z-20"><div class="flex items-center gap-2.5 text-theme-500"><img src="ICO.jpeg" alt="Lunea" class="w-8 h-8 rounded-lg object-cover shadow-sm ring-1 ring-theme-200 dark:ring-theme-800"><h1 class="text-xl font-bold dark:text-darkText">Lunea</h1>${offlineBadgeHtml}</div><div class="flex items-center gap-1">${installBtnHtml}<button onclick="toggleBlur()" class="text-slate-400 p-2" aria-label="Modo privacidad">${state.isBlurred ? ICONS.eyeOff : ICONS.eye}</button><button onclick="toggleDarkMode()" class="text-slate-400 p-2" aria-label="Cambiar modo oscuro">${state.darkMode ? ICONS.sun : ICONS.moon}</button></div></div>`;
+            html += `<div class="app-header px-6 py-4 flex justify-between items-center bg-white dark:bg-darkCard shadow-sm sticky top-0 z-20"><div class="flex items-center gap-2.5 text-theme-500"><button type="button" onclick="goToToday()" aria-label="Ir a Hoy" class="flex items-center gap-2.5 text-left rounded-lg cursor-pointer hover:opacity-80 active:scale-95 transition"><img src="ICO.jpeg" alt="Lunea" class="w-8 h-8 rounded-lg object-cover shadow-sm ring-1 ring-theme-200 dark:ring-theme-800"><h1 class="text-xl font-bold dark:text-darkText">Lunea</h1></button>${offlineBadgeHtml}</div><div class="flex items-center gap-1">${installBtnHtml}<button onclick="toggleBlur()" class="text-slate-400 p-2" aria-label="Modo privacidad">${state.isBlurred ? ICONS.eyeOff : ICONS.eye}</button><button onclick="toggleDarkMode()" class="text-slate-400 p-2" aria-label="Cambiar modo oscuro">${state.darkMode ? ICONS.sun : ICONS.moon}</button></div></div>`;
             const blurClass = state.isBlurred ? 'privacy-blur' : '';
             html += `<div class="${blurClass}">`; 
 
