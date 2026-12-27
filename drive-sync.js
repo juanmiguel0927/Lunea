@@ -255,7 +255,6 @@
     }
 
     async function saveCurrentDatabase() {
-        if (!encryptionPassphrase) throw new Error('Desbloquea el cifrado antes de guardar automáticamente.');
         const crypto = requireBackupCrypto();
         const contents = localStorage.getItem(DB_KEY);
         if (contents === null) throw new Error('No se encontraron datos locales para respaldar.');
@@ -264,8 +263,7 @@
         const name = `${BACKUP_PREFIX}${localDateKey()}.json`;
         const files = await listBackups();
         const existing = files.find(file => file.name === name) || null;
-        const encryptedContents = await crypto.encrypt(contents, encryptionPassphrase);
-        await uploadBackup(encryptedContents, name, existing);
+        await uploadBackup(contents, name, existing);
         await pruneOldBackups();
 
         localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString());
@@ -525,8 +523,7 @@
             return;
         }
         autoSyncEnabled = false;
-        accountNeedsEncryptionCheck = true;
-        localStorage.removeItem(AUTO_SYNC_KEY);
+        accountNeedsEncryptionCheck = false;
         clearTimeout(saveTimer);
         try {
             if (!hasGIS()) {
@@ -539,6 +536,8 @@
             selectedEmail = await getSelectedEmail();
             const savedEmail = selectedEmail || 'Cuenta Google vinculada';
             localStorage.setItem(ACCOUNT_KEY, savedEmail);
+            autoSyncEnabled = true;
+            localStorage.setItem(AUTO_SYNC_KEY, 'true');
             setAccountDisplay(savedEmail);
             const backups = await window.actualizarListaRespaldosDrive();
             const emailText = selectedEmail
@@ -546,48 +545,34 @@
                 : ' Google no devolvió el correo con el permiso exclusivo drive.file.';
             const backupText = backups === null
                 ? ' No se pudieron consultar las versiones; revisa la autorización de Drive.'
-                : ' Desbloquea el cifrado para activar el respaldo automático.';
+                : ' Respaldo automático activado. Ya puedes guardar o restaurar desde cualquier dispositivo.';
             setStatus(`Google Drive conectado.${emailText}${backupText}`);
+            updateSecurityDisplay();
         } catch (error) {
             accessToken = null;
             tokenExpiresAt = 0;
             selectedEmail = '';
+            autoSyncEnabled = false;
             console.error('Error al conectar Google Drive:', error);
             setStatus(`No se pudo conectar: ${error.message}`);
         }
     };
 
     window.configurarCifradoDrive = async () => {
-        try {
-            setStatus('Verificando los respaldos cifrados de la cuenta…');
-            const configured = await configureEncryption();
-            if (!configured) setStatus('Configuración de cifrado cancelada.');
-            else window.programarGuardadoDrive();
-        } catch (error) {
-            console.error('No se pudo configurar el cifrado de Drive:', error);
-            setStatus(`No se pudo configurar el cifrado: ${error.message}`);
-        }
+        setStatus('El cifrado con contraseña ya no es necesario; tus respaldos se guardan directamente en tu Google Drive.');
     };
 
     window.guardarEnDrive = async (silencioso = false) => {
         try {
             if (silencioso && (!autoSyncEnabled || localStorage.getItem(AUTO_SYNC_KEY) !== 'true')) return;
             await ensureAccessToken(true);
-            if (!encryptionPassphrase || accountNeedsEncryptionCheck) {
-                if (silencioso) {
-                    setStatus('El respaldo automático está pausado hasta desbloquear el cifrado en esta sesión.');
-                    return;
-                }
-                const configured = await configureEncryption();
-                if (!configured) return;
-            }
             if (isSaving) {
                 saveQueued = true;
                 return;
             }
 
             isSaving = true;
-            if (!silencioso) setStatus('Cifrando y guardando una versión en Google Drive…');
+            if (!silencioso) setStatus('Guardando respaldo en Google Drive…');
             do {
                 saveQueued = false;
                 await saveCurrentDatabase();
@@ -595,11 +580,11 @@
 
             retryDelayMs = 3000;
             const accountText = selectedEmail ? ` (${selectedEmail})` : '';
-            setStatus(`Respaldo cifrado actualizado en Google Drive${accountText}. Se conservan hasta ${MAX_BACKUPS} versiones.`);
+            setStatus(`Respaldo actualizado en Google Drive${accountText}. Se conservan hasta ${MAX_BACKUPS} versiones.`);
         } catch (error) {
-            console.error('Error al guardar el respaldo cifrado en Google Drive:', error);
+            console.error('Error al guardar el respaldo en Google Drive:', error);
             setStatus(`No se pudo guardar el respaldo: ${error.message}`);
-            if (accessToken && autoSyncEnabled && encryptionPassphrase) {
+            if (accessToken && autoSyncEnabled) {
                 clearTimeout(saveTimer);
                 saveTimer = setTimeout(() => {
                     saveTimer = null;
@@ -609,14 +594,14 @@
             }
         } finally {
             isSaving = false;
-            if (saveQueued && accessToken && autoSyncEnabled && encryptionPassphrase) {
+            if (saveQueued && accessToken && autoSyncEnabled) {
                 window.programarGuardadoDrive();
             }
         }
     };
 
     window.programarGuardadoDrive = () => {
-        if (!autoSyncEnabled || !encryptionPassphrase || accountNeedsEncryptionCheck || !localStorage.getItem(ACCOUNT_KEY)) return;
+        if (!autoSyncEnabled || !localStorage.getItem(ACCOUNT_KEY)) return;
         if (isSaving) {
             saveQueued = true;
             return;
@@ -681,14 +666,12 @@
     setAccountDisplay(linkedAccount);
     if (linkedAccount && autoSyncWasEnabled) {
         autoSyncEnabled = true;
-        accountNeedsEncryptionCheck = true;
+        accountNeedsEncryptionCheck = false;
         loadGIS()
             .then(() => requestAccessToken(''))
             .then(() => {
                 selectedEmail = linkedAccount;
-                setStatus(encryptionPassphrase
-                    ? `Google Drive reconectado${selectedEmail ? ` (${selectedEmail})` : ''}.`
-                    : 'Google Drive reconectado. Desbloquea el cifrado para reanudar las copias automáticas.');
+                setStatus(`Google Drive reconectado${selectedEmail ? ` (${selectedEmail})` : ''}. Respaldo automático activo.`);
                 updateSecurityDisplay();
             })
             .catch(error => {

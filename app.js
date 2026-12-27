@@ -1110,14 +1110,11 @@ requestPersistentStorage();
                                 <div id="driveAccount" class="text-sm font-bold text-slate-700 dark:text-darkText">${window.getDriveAccountHtml()}</div>
                                 <p id="driveStatus" role="status" aria-live="polite" class="text-xs text-slate-500 mt-1">${window.getDriveStatus()}</p>
                             </div>
-                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">Los respaldos de Drive se cifran en este dispositivo con AES-GCM antes de subirlos. La contraseña solo permanece en memoria durante esta sesión; si la olvidas, no podrás recuperar esas copias. Se conservan hasta 10 versiones.</p>
-                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">Las copias antiguas creadas antes de activar el cifrado pueden seguir sin cifrar hasta que se eliminen.</p>
-                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">El archivo de Exportar manualmente puede guardarse en JSON normal o cifrado con contraseña desde la tarjeta de Respaldo.</p>
-                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">Último respaldo: <span id="driveLastBackup" class="font-semibold">${window.getDriveLastBackup()}</span><br>Estado del cifrado: <span id="driveEncryptionStatus" class="font-semibold">${window.getDriveEncryptionStatus()}</span></p>
+                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">Guarda tus datos directamente en tu cuenta de Google Drive para restaurarlos desde cualquier dispositivo. Se conservan hasta 10 versiones.</p>
+                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">Último respaldo: <span id="driveLastBackup" class="font-semibold">${window.getDriveLastBackup()}</span></p>
                             <div class="grid grid-cols-1 gap-3">
                                 <button onclick="conectarGoogleDrive()" class="py-3 rounded-xl bg-blue-600 text-white text-sm font-bold">Conectar / Cambiar cuenta de Google</button>
-                                <button onclick="configurarCifradoDrive()" class="py-3 rounded-xl bg-indigo-600 text-white text-sm font-bold">Configurar / desbloquear cifrado</button>
-                                <button onclick="guardarEnDrive()" class="py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Guardar respaldo cifrado en Drive</button>
+                                <button onclick="guardarEnDrive()" class="py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold">Guardar respaldo en Drive</button>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <button onclick="actualizarListaRespaldosDrive()" class="py-3 rounded-xl border border-slate-200 dark:border-darkBorder text-slate-700 dark:text-darkText text-sm font-bold">Actualizar versiones</button>
                                     <button onclick="previsualizarRespaldoDrive()" class="py-3 rounded-xl border border-slate-200 dark:border-darkBorder text-slate-700 dark:text-darkText text-sm font-bold">Vista previa</button>
@@ -1141,10 +1138,6 @@ requestPersistentStorage();
 
                         <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
                             <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-emerald-500">${ICONS.download} Respaldo</h3>
-                            <label class="flex items-start gap-2.5 mb-3 p-3 rounded-xl bg-slate-50 dark:bg-darkBg border border-slate-200 dark:border-darkBorder cursor-pointer text-xs text-slate-700 dark:text-darkText">
-                                <input type="checkbox" id="encryptManualExport" class="w-4 h-4 mt-0.5 accent-emerald-500">
-                                <span><strong>Proteger exportación con contraseña (AES-GCM)</strong><span class="block text-[10px] text-slate-400 mt-0.5">Mínimo 12 caracteres. Al importar, Lunea detectará automáticamente si el archivo está cifrado.</span></span>
-                            </label>
                             <div class="grid grid-cols-2 gap-4">
                                 <button onclick="exportData()" class="flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-darkBg border border-slate-200 dark:border-darkBorder gap-2"><div class="text-emerald-500">${ICONS.download}</div><span class="text-xs font-bold text-slate-700 dark:text-darkText">Exportar</span></button>
                                 <button onclick="triggerImport()" class="flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-darkBg border border-slate-200 dark:border-darkBorder gap-2"><div class="text-blue-500">${ICONS.upload}</div><span class="text-xs font-bold text-slate-700 dark:text-darkText">Importar</span></button>
