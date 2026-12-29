@@ -445,31 +445,65 @@
         }
     };
 
-    async function preserveLocalDataBeforeRestore(contents) {
-        const crypto = requireBackupCrypto();
-        crypto.parseDatabase(contents);
-        if (!encryptionPassphrase || accountNeedsEncryptionCheck) {
-            const configured = await configureEncryption();
-            if (!configured || !encryptionPassphrase) {
-                throw new Error('No se pudo desbloquear el cifrado; los datos actuales no se reemplazaron.');
-            }
-        }
-        const encryptedContents = await crypto.encrypt(contents, encryptionPassphrase);
-        const name = `${BACKUP_PREFIX}pre-restauracion_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-        await uploadBackup(encryptedContents, name, null);
-        await pruneOldBackups();
-
+    function saveLocalPreRestoreSnapshot(currentContents) {
+        if (!currentContents) return;
         try {
-            const safetyBackup = JSON.stringify({ savedAt: new Date().toISOString(), contents });
+            requireBackupCrypto().parseDatabase(currentContents);
+            const safetyBackup = JSON.stringify({ savedAt: new Date().toISOString(), contents: currentContents });
             localStorage.setItem(LOCAL_PRE_RESTORE_KEY, safetyBackup);
             updateLocalRecoveryButton();
         } catch (error) {
             console.warn('No se pudo guardar una copia local previa a la restauración:', error);
-            const continueRestore = confirm('La copia cifrada previa quedó en Google Drive, pero no cupo una segunda copia local. ¿Continuar de todos modos?');
-            if (!continueRestore) {
-                throw new Error('Restauración cancelada; los datos locales siguen intactos y la copia previa quedó guardada en Drive.');
+        }
+    }
+
+    function applyRestoredBackup(contents, modifiedTime) {
+        requireBackupCrypto().parseDatabase(contents);
+        const currentContents = localStorage.getItem(DB_KEY);
+        if (currentContents && currentContents !== contents) {
+            saveLocalPreRestoreSnapshot(currentContents);
+        }
+        localStorage.setItem(DB_KEY, contents);
+        localStorage.setItem(AUTO_SYNC_KEY, 'true');
+        if (modifiedTime) localStorage.setItem(LAST_BACKUP_KEY, modifiedTime);
+        updateSecurityDisplay();
+        location.reload();
+    }
+
+    async function loadLatestBackupFromDrive({ onlyIfNewer = false, silent = false } = {}) {
+        const files = await listBackups();
+        renderBackupList(files, files[0]?.id || '');
+        if (files.length === 0) return { loaded: false, empty: true };
+
+        const latest = files.find(f => !f.name.includes('pre-restauracion')) || files[0];
+        const currentLocal = localStorage.getItem(DB_KEY);
+        const lastSynced = localStorage.getItem(LAST_BACKUP_KEY);
+
+        if (onlyIfNewer && currentLocal && lastSynced && latest.modifiedTime) {
+            const remoteTime = new Date(latest.modifiedTime).getTime();
+            const localTime = new Date(lastSynced).getTime();
+            if (!Number.isNaN(remoteTime) && !Number.isNaN(localTime) && remoteTime <= localTime) {
+                return { loaded: false, alreadyUpToDate: true };
             }
         }
+
+        if (!silent) setStatus(`Cargando tus datos desde "${latest.name}"…`);
+        const rawContents = await downloadBackup(latest);
+        const crypto = requireBackupCrypto();
+        if (silent && crypto.isEncryptedBackup(rawContents)) {
+            return { loaded: false, skippedEncrypted: true };
+        }
+        const decoded = await decodeBackup(latest, rawContents);
+
+        if (currentLocal === decoded.contents) {
+            if (latest.modifiedTime) localStorage.setItem(LAST_BACKUP_KEY, latest.modifiedTime);
+            updateSecurityDisplay();
+            return { loaded: false, alreadyUpToDate: true };
+        }
+
+        setStatus('Datos sincronizados desde Google Drive. Entrando…');
+        applyRestoredBackup(decoded.contents, latest.modifiedTime);
+        return { loaded: true };
     }
 
     window.restaurarDesdeDrive = async () => {
@@ -478,22 +512,27 @@
             return;
         }
         try {
+            await ensureAccessToken(true);
             const selectedId = document.getElementById('driveBackupSelect')?.value;
-            if (!selectedId) throw new Error('Selecciona una versión y pulsa Vista previa antes de restaurar.');
-            if (!pendingPreview || pendingPreview.fileId !== selectedId) {
-                throw new Error('Primero valida la versión seleccionada con Vista previa.');
-            }
-            if (!confirm(`Se guardará una copia de los datos actuales en este dispositivo y en Drive antes de reemplazarlos por "${pendingPreview.fileName}". ¿Continuar?`)) {
-                setStatus('Restauración cancelada; los datos locales no se modificaron.');
-                return;
+            if (!selectedId) throw new Error('Selecciona una versión de respaldo.');
+
+            let contentsToRestore = null;
+            let modifiedTime = null;
+
+            if (pendingPreview && pendingPreview.fileId === selectedId) {
+                contentsToRestore = pendingPreview.contents;
+            } else {
+                setStatus('Descargando versión seleccionada desde Google Drive…');
+                const file = (await listBackups()).find(item => item.id === selectedId);
+                if (!file) throw new Error('La versión seleccionada ya no está disponible en Drive.');
+                const rawContents = await downloadBackup(file);
+                const decoded = await decodeBackup(file, rawContents);
+                contentsToRestore = decoded.contents;
+                modifiedTime = file.modifiedTime || null;
             }
 
-            setStatus('Protegiendo los datos actuales antes de restaurar…');
-            await preserveLocalDataBeforeRestore(localStorage.getItem(DB_KEY));
-            localStorage.setItem(DB_KEY, pendingPreview.contents);
-            localStorage.setItem(AUTO_SYNC_KEY, 'true');
-            setStatus('Versión restaurada. Recargando la aplicación…');
-            location.reload();
+            setStatus('Restaurando versión seleccionada…');
+            applyRestoredBackup(contentsToRestore, modifiedTime);
         } catch (error) {
             console.error('Error al restaurar desde Google Drive:', error);
             setStatus(`No se pudo restaurar; los datos locales siguen intactos: ${error.message}`);
@@ -539,14 +578,21 @@
             autoSyncEnabled = true;
             localStorage.setItem(AUTO_SYNC_KEY, 'true');
             setAccountDisplay(savedEmail);
-            const backups = await window.actualizarListaRespaldosDrive();
-            const emailText = selectedEmail
-                ? ` Cuenta: ${selectedEmail}.`
-                : ' Google no devolvió el correo con el permiso exclusivo drive.file.';
-            const backupText = backups === null
-                ? ' No se pudieron consultar las versiones; revisa la autorización de Drive.'
-                : ' Respaldo automático activado. Ya puedes guardar o restaurar desde cualquier dispositivo.';
-            setStatus(`Google Drive conectado.${emailText}${backupText}`);
+            setStatus('Cuenta conectada. Buscando tus datos en Google Drive…');
+
+            const result = await loadLatestBackupFromDrive({ onlyIfNewer: false, silent: false });
+            if (result.loaded) return;
+
+            const emailText = selectedEmail ? ` (${selectedEmail})` : '';
+            if (result.empty) {
+                if (localStorage.getItem(DB_KEY)) {
+                    await window.guardarEnDrive(false);
+                } else {
+                    setStatus(`Google Drive conectado${emailText}. Sin respaldos previos; tus nuevos datos se guardarán automáticamente.`);
+                }
+            } else {
+                setStatus(`Google Drive conectado${emailText}. Tus datos ya están al día y sincronizados.`);
+            }
             updateSecurityDisplay();
         } catch (error) {
             accessToken = null;
@@ -669,14 +715,17 @@
         accountNeedsEncryptionCheck = false;
         loadGIS()
             .then(() => requestAccessToken(''))
-            .then(() => {
+            .then(async () => {
                 selectedEmail = linkedAccount;
-                setStatus(`Google Drive reconectado${selectedEmail ? ` (${selectedEmail})` : ''}. Respaldo automático activo.`);
-                updateSecurityDisplay();
+                const result = await loadLatestBackupFromDrive({ onlyIfNewer: true, silent: true });
+                if (!result.loaded) {
+                    setStatus(`Google Drive conectado${selectedEmail ? ` (${selectedEmail})` : ''}. Sincronización automática activa.`);
+                    updateSecurityDisplay();
+                }
             })
             .catch(error => {
                 console.info('La autorización silenciosa de Drive requiere reconectar la cuenta:', error);
-                setStatus('Vuelve a conectar Google Drive para reanudar el respaldo automático.');
+                setStatus('Vuelve a conectar Google Drive para reanudar la sincronización.');
             });
     }
     updateSecurityDisplay();
