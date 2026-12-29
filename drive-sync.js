@@ -27,7 +27,18 @@
     let saveTimer = null;
     let retryDelayMs = 3000;
     let pendingPreview = null;
+    let cachedBackups = [];
+    let selectedBackupId = '';
     let statusMessage = 'Google Drive no está conectado.';
+
+    function notifyUser(message, isError = false) {
+        setStatus(message);
+        if (typeof window.showToast === 'function') {
+            window.showToast(message);
+        } else if (isError) {
+            console.warn(message);
+        }
+    }
 
     function setStatus(message) {
         statusMessage = message;
@@ -136,11 +147,22 @@
 
     async function ensureAccessToken(silent) {
         if (accessToken && Date.now() < tokenExpiresAt - 30000) return accessToken;
-        if (!localStorage.getItem(ACCOUNT_KEY)) {
-            throw new Error('Conecta una cuenta de Google para usar el respaldo en Drive.');
-        }
         await loadGIS();
-        return requestAccessToken(silent ? '' : 'select_account');
+        if (silent && localStorage.getItem(ACCOUNT_KEY)) {
+            try {
+                return await requestAccessToken('');
+            } catch (silentError) {
+                console.info('Renovación silenciosa no disponible, solicitando autorización interactiva:', silentError);
+            }
+        }
+        const token = await requestAccessToken('select_account');
+        if (!selectedEmail) {
+            selectedEmail = await getSelectedEmail();
+            const savedEmail = selectedEmail || localStorage.getItem(ACCOUNT_KEY) || 'Cuenta Google vinculada';
+            localStorage.setItem(ACCOUNT_KEY, savedEmail);
+            setAccountDisplay(savedEmail);
+        }
+        return token;
     }
 
     async function authenticatedFetch(url, options = {}) {
@@ -358,36 +380,55 @@
         return { database, contents };
     }
 
-    function renderBackupList(files, selectedId) {
+    function renderBackupList(files, preferredId) {
+        cachedBackups = Array.isArray(files) ? files : [];
         const select = document.getElementById('driveBackupSelect');
         if (!select) return;
         select.replaceChildren();
-        if (files.length === 0) {
+        if (cachedBackups.length === 0) {
+            selectedBackupId = '';
             const empty = document.createElement('option');
             empty.value = '';
             empty.textContent = 'No hay versiones en esta cuenta';
             select.appendChild(empty);
             return;
         }
-        const promptOption = document.createElement('option');
-        promptOption.value = '';
-        promptOption.textContent = 'Selecciona una versión';
-        select.appendChild(promptOption);
-        for (const file of files) {
+        for (const file of cachedBackups) {
             const option = document.createElement('option');
             option.value = file.id;
             const modified = file.modifiedTime ? new Date(file.modifiedTime).toLocaleString('es-ES') : 'fecha desconocida';
             option.textContent = `${file.name} — ${modified}`;
             select.appendChild(option);
         }
-        if (selectedId && files.some(file => file.id === selectedId)) select.value = selectedId;
+        const targetId = preferredId && cachedBackups.some(file => file.id === preferredId)
+            ? preferredId
+            : (selectedBackupId && cachedBackups.some(file => file.id === selectedBackupId)
+                ? selectedBackupId
+                : cachedBackups[0].id);
+        selectedBackupId = targetId;
+        select.value = targetId;
     }
+
+    window.syncDriveUi = () => {
+        const account = localStorage.getItem(ACCOUNT_KEY) || '';
+        setAccountDisplay(account);
+        setStatus(statusMessage);
+        updateSecurityDisplay();
+        if (cachedBackups.length > 0) {
+            renderBackupList(cachedBackups, selectedBackupId);
+        }
+        const preview = document.getElementById('driveBackupPreview');
+        if (preview && pendingPreview && pendingPreview.summary) {
+            preview.textContent = pendingPreview.summary;
+            preview.classList.remove('hidden');
+        }
+    };
 
     window.actualizarListaRespaldosDrive = async () => {
         try {
-            await ensureAccessToken(true);
             setStatus('Cargando versiones de respaldo…');
-            const selectedId = document.getElementById('driveBackupSelect')?.value || '';
+            await ensureAccessToken(true);
+            const selectedId = document.getElementById('driveBackupSelect')?.value || selectedBackupId || '';
             const files = await listBackups();
             renderBackupList(files, selectedId);
             pendingPreview = null;
@@ -396,18 +437,20 @@
                 localStorage.setItem(LAST_BACKUP_KEY, files[0].modifiedTime);
                 updateSecurityDisplay();
             }
-            setStatus(files.length
-                ? `Se encontraron ${files.length} versiones de respaldo.`
+            notifyUser(files.length
+                ? `Se encontraron ${files.length} versión(es) en Drive.`
                 : 'No hay respaldos en esta cuenta de Google Drive.');
             return files;
         } catch (error) {
             console.error('Error al listar versiones de Drive:', error);
-            setStatus(`No se pudieron cargar las versiones: ${error.message}`);
+            notifyUser(`No se pudieron cargar las versiones: ${error.message}`, true);
             return null;
         }
     };
 
     window.limpiarVistaPreviaDrive = () => {
+        const select = document.getElementById('driveBackupSelect');
+        if (select && select.value) selectedBackupId = select.value;
         pendingPreview = null;
         const preview = document.getElementById('driveBackupPreview');
         if (preview) {
@@ -419,10 +462,15 @@
     window.previsualizarRespaldoDrive = async () => {
         try {
             await ensureAccessToken(true);
-            const select = document.getElementById('driveBackupSelect');
-            const fileId = select?.value;
-            if (!fileId) throw new Error('Selecciona una versión de respaldo.');
-            const file = (await listBackups()).find(item => item.id === fileId);
+            let select = document.getElementById('driveBackupSelect');
+            let fileId = select?.value || selectedBackupId;
+            if (!fileId) {
+                const files = await listBackups();
+                renderBackupList(files, files[0]?.id || '');
+                fileId = document.getElementById('driveBackupSelect')?.value || '';
+            }
+            if (!fileId) throw new Error('No hay respaldos disponibles en esta cuenta.');
+            const file = (cachedBackups.find(item => item.id === fileId)) || (await listBackups()).find(item => item.id === fileId);
             if (!file) throw new Error('La versión seleccionada ya no está disponible en Drive.');
             setStatus('Descargando y validando la vista previa…');
             const rawContents = await downloadBackup(file);
@@ -431,17 +479,18 @@
             const userNames = database.users.map(user => user.name || 'Usuario sin nombre');
             const logCount = database.users.reduce((total, user) => total + Object.keys(user.logs || {}).length, 0);
             const periodCount = database.users.reduce((total, user) => total + (user.periodHistory || []).length, 0);
-            pendingPreview = { fileId, fileName: file.name, contents: decoded.contents };
+            const summary = `Versión: ${file.name}. Usuarios: ${userNames.join(', ')}. Registros diarios: ${logCount}. Inicios de periodo: ${periodCount}.`;
+            pendingPreview = { fileId, fileName: file.name, modifiedTime: file.modifiedTime || null, contents: decoded.contents, summary };
 
             const preview = document.getElementById('driveBackupPreview');
             if (preview) {
-                preview.textContent = `Versión: ${file.name}. Usuarios: ${userNames.join(', ')}. Registros diarios: ${logCount}. Inicios de periodo: ${periodCount}.`;
+                preview.textContent = summary;
                 preview.classList.remove('hidden');
             }
-            setStatus('Vista previa validada. Los datos locales siguen sin cambios.');
+            notifyUser('Vista previa cargada correctamente.');
         } catch (error) {
             console.error('Error al previsualizar respaldo:', error);
-            setStatus(`No se pudo previsualizar: ${error.message}`);
+            notifyUser(`No se pudo previsualizar: ${error.message}`, true);
         }
     };
 
@@ -508,22 +557,28 @@
 
     window.restaurarDesdeDrive = async () => {
         if (isSaving) {
-            setStatus('Espera a que termine el respaldo antes de restaurar.');
+            notifyUser('Espera a que termine el respaldo antes de restaurar.');
             return;
         }
         try {
             await ensureAccessToken(true);
-            const selectedId = document.getElementById('driveBackupSelect')?.value;
-            if (!selectedId) throw new Error('Selecciona una versión de respaldo.');
+            let selectedId = document.getElementById('driveBackupSelect')?.value || selectedBackupId;
+            if (!selectedId) {
+                const files = await listBackups();
+                renderBackupList(files, files[0]?.id || '');
+                selectedId = document.getElementById('driveBackupSelect')?.value || '';
+            }
+            if (!selectedId) throw new Error('No hay respaldos disponibles en esta cuenta.');
 
             let contentsToRestore = null;
             let modifiedTime = null;
 
             if (pendingPreview && pendingPreview.fileId === selectedId) {
                 contentsToRestore = pendingPreview.contents;
+                modifiedTime = pendingPreview.modifiedTime || null;
             } else {
                 setStatus('Descargando versión seleccionada desde Google Drive…');
-                const file = (await listBackups()).find(item => item.id === selectedId);
+                const file = (cachedBackups.find(item => item.id === selectedId)) || (await listBackups()).find(item => item.id === selectedId);
                 if (!file) throw new Error('La versión seleccionada ya no está disponible en Drive.');
                 const rawContents = await downloadBackup(file);
                 const decoded = await decodeBackup(file, rawContents);
@@ -531,11 +586,11 @@
                 modifiedTime = file.modifiedTime || null;
             }
 
-            setStatus('Restaurando versión seleccionada…');
+            notifyUser('Restaurando versión seleccionada…');
             applyRestoredBackup(contentsToRestore, modifiedTime);
         } catch (error) {
             console.error('Error al restaurar desde Google Drive:', error);
-            setStatus(`No se pudo restaurar; los datos locales siguen intactos: ${error.message}`);
+            notifyUser(`No se pudo restaurar: ${error.message}`, true);
         }
     };
 

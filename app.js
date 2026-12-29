@@ -1304,6 +1304,7 @@ requestPersistentStorage();
 
             app.innerHTML = html;
             app.classList.toggle('has-app-navigation', !['locked', 'setup_pin', 'pdf', 'pregnancy_tools'].includes(state.view));
+            if (typeof window.syncDriveUi === 'function') window.syncDriveUi();
         }
 
         // ==================== INTRO / PRESENTACIÓN (5s automática) ====================
