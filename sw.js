@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lunea-v4';
+const CACHE_NAME = 'lunea-v5';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',

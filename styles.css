@@ -24,9 +24,12 @@
         .bar-grow { animation: growUp 0.8s ease-out forwards; transform-origin: bottom; }
         @keyframes growUp { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; overflow-x: hidden; }
 body { min-width: 320px; overflow-x: hidden; }
-#app { min-height: 100vh; padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
+#app { min-height: 100vh; width: 100%; overflow-x: hidden; padding-bottom: 0; }
+#app.has-app-navigation {
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom));
+}
 
 button, a, input, select, textarea {
     font: inherit;
@@ -62,23 +65,76 @@ textarea:focus-visible {
 
 .page-content {
     width: 100%;
-    max-width: 1440px;
+    max-width: 1520px;
     margin-left: auto;
     margin-right: auto;
-    padding: clamp(1rem, 2.5vw, 2rem) clamp(1rem, 3vw, 2.5rem) 1.5rem;
+    padding: clamp(0.85rem, 2vw, 1.75rem) clamp(0.85rem, 2.5vw, 2rem) 1.5rem;
+    overflow-x: hidden;
+}
+
+/* ==================== DASHBOARD RESPONSIVE (MÓVIL PESTAÑAS / PC 2 COLUMNAS) ==================== */
+.dashboard-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.dashboard-column {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.dashboard-section {
+    display: none;
+    width: 100%;
+    min-width: 0;
+    overflow-x: hidden;
+}
+
+.dashboard-section.is-active {
+    display: block;
+}
+
+.section-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    min-width: 0;
+}
+
+.section-stack > * {
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 0;
 }
 
 .calendar-layout,
-.calendar-summary {
+.calendar-summary,
+.calendar-panel {
     display: grid;
     align-content: start;
     gap: 1rem;
+    min-width: 0;
 }
 
-.calendar-card { min-width: 0; }
+.calendar-card { min-width: 0; width: 100%; }
 .calendar-days > button.day-cell {
-    height: clamp(3.75rem, 5vw, 5.25rem);
+    height: clamp(3.5rem, 5vw, 4.75rem);
     border-radius: .9rem;
+    min-width: 0;
     transition: transform .15s ease, box-shadow .15s ease;
 }
 .calendar-days > button.day-cell:hover {
@@ -86,33 +142,95 @@ textarea:focus-visible {
     box-shadow: 0 5px 14px rgb(15 23 42 / 9%);
 }
 
-.year-layout { max-width: 1600px; }
 .months-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.year-month-card { min-width: 0; padding: clamp(.5rem, 1vw, 1rem); }
-.year-month-card > div:first-child { font-size: clamp(.75rem, 1vw, .95rem); }
-.year-month-card .month-weekdays > div { font-size: clamp(.45rem, .65vw, .65rem); }
-.year-month-card .month-day { font-size: clamp(.5rem, .75vw, .75rem); }
+.year-month-card { min-width: 0; padding: clamp(.5rem, 1vw, 0.85rem); }
+.year-month-card > div:first-child { font-size: clamp(.75rem, 1vw, .9rem); }
+.year-month-card .month-weekdays > div { font-size: clamp(.45rem, .65vw, .6rem); }
+.year-month-card .month-day { font-size: clamp(.5rem, .75vw, .7rem); }
 
-.settings-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    gap: 1rem;
+.dashboard-footer {
+    width: 100%;
+    text-align: center;
+    padding: 0.5rem 0 1.25rem;
 }
-.settings-layout > div { min-width: 0; margin-bottom: 0; }
-.settings-heading,
-.settings-footer { grid-column: 1 / -1; }
-.settings-heading { align-items: center; }
-.settings-heading h2 { text-align: center; }
 
+/* ==================== BARRA DE NAVEGACIÓN INFERIOR NATIVA (< 1024px) ==================== */
 .app-navigation {
-    min-height: 4.75rem;
-    padding-bottom: max(1rem, env(safe-area-inset-bottom)) !important;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.45rem 0.5rem calc(0.55rem + env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid rgba(226, 232, 240, 0.9);
+    box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.08);
 }
-.app-navigation button {
-    min-width: 4.5rem;
-    min-height: 3.25rem;
+
+.dark .app-navigation {
+    background: rgba(15, 23, 42, 0.86);
+    border-top-color: rgba(51, 65, 85, 0.85);
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.35);
+}
+
+.app-nav-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    gap: 0.2rem;
+    min-width: 0;
+    min-height: 3.35rem;
+    padding: 0.35rem 0.25rem;
+    border-radius: 0.9rem;
+    color: #64748b;
+    transition: color 0.2s ease, background-color 0.2s ease, transform 0.15s ease;
+}
+
+.dark .app-nav-item {
+    color: #94a3b8;
+}
+
+.app-nav-item:active {
+    transform: scale(0.95);
+}
+
+.app-nav-item.is-active {
+    color: var(--theme-600);
+    background: var(--theme-50);
+}
+
+.dark .app-nav-item.is-active {
+    color: var(--theme-300);
+    background: rgba(255, 255, 255, 0.07);
+}
+
+.app-nav-item.is-active::before {
+    content: "";
+    position: absolute;
+    top: 0.15rem;
+    width: 1.5rem;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--theme-500);
+}
+
+.app-nav-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
 }
 
 #app > .p-6.max-w-md.mx-auto {
@@ -136,19 +254,6 @@ textarea:focus-visible {
         height: min(88vh, 860px);
         border-radius: 2rem;
     }
-}
-
-@media (min-width: 900px) {
-    .calendar-layout {
-        grid-template-columns: minmax(300px, .82fr) minmax(0, 1.18fr);
-        gap: clamp(1.25rem, 2vw, 2rem);
-        align-items: start;
-    }
-    .calendar-summary { gap: 1rem; }
-    .settings-layout {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 1.25rem;
-    }
     #app > .p-6.max-w-md.mx-auto {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -158,35 +263,47 @@ textarea:focus-visible {
     #app > .p-6.max-w-md.mx-auto > :last-child { grid-column: 1 / -1; }
 }
 
-@media (min-width: 1200px) {
-    .year-layout .months-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+/* ==================== COMPUTADOR (>= 1024px): DASHBOARD 2 COLUMNAS SIN BARRA INFERIOR ==================== */
+@media (min-width: 1024px) {
+    #app,
+    #app.has-app-navigation {
+        padding-bottom: 2rem !important;
+        padding-left: 0 !important;
+    }
+
+    .app-navigation {
+        display: none !important;
+    }
+
+    .dashboard-layout {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1.5rem;
+        align-items: start;
+    }
+
+    .dashboard-section {
+        display: block !important;
+    }
+
+    .dashboard-column {
+        gap: 1.5rem;
+    }
+
+    .dashboard-footer {
+        grid-column: 1 / -1;
+        padding-top: 0.75rem;
+    }
+
+    .months-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
 }
 
-@media (min-width: 1024px) {
-    #app {
-        padding-bottom: 0 !important;
-        padding-left: 0;
+@media (min-width: 1360px) {
+    .months-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
-    #app.has-app-navigation {
-        padding-left: 5.5rem;
-    }
-    .app-navigation {
-        top: 50%;
-        bottom: auto;
-        left: 1rem;
-        width: 4rem !important;
-        min-height: 0;
-        transform: translateY(-50%);
-        flex-direction: column;
-        justify-content: center;
-        gap: .75rem;
-        padding: .75rem .35rem !important;
-        border: 1px solid rgb(226 232 240 / 90%);
-        border-radius: 1.25rem;
-        box-shadow: 0 12px 32px rgb(15 23 42 / 9%);
-    }
-    .dark .app-navigation { border-color: #334155; }
-    .app-navigation button { min-width: 3rem; width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

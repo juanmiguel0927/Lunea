@@ -212,7 +212,30 @@ requestPersistentStorage();
         }
 
         // --- ACCIONES ---
-        window.setView = (v) => { state.view = v; render(); };
+        function normalizeMainTab(v) {
+            if (v === 'year' || v === 'anio') return 'anio';
+            if (v === 'salud') return 'salud';
+            if (v === 'settings' || v === 'mas') return 'mas';
+            return 'inicio';
+        }
+        window.setView = (v) => {
+            if (['locked', 'setup_pin', 'pdf', 'pregnancy_tools'].includes(v)) {
+                state.view = v;
+                render();
+                window.scrollTo({ top: 0, behavior: 'auto' });
+                return;
+            }
+            const tab = normalizeMainTab(v);
+            state.view = tab;
+            render();
+            if (window.innerWidth >= 1024) {
+                const target = document.getElementById(`section-${tab}`);
+                if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else {
+                window.scrollTo({ top: 0, behavior: 'auto' });
+            }
+        };
+        window.setYear = (delta) => { state.viewYear += delta; render(); };
         window.toggleDarkMode = () => { state.darkMode = !state.darkMode; document.documentElement.classList.toggle('dark'); save(); };
         window.toggleBlur = () => { state.isBlurred = !state.isBlurred; render(); };
         window.selectDate = (k) => { state.selectedDate = k; render(); };
@@ -365,7 +388,7 @@ requestPersistentStorage();
         };
 
         window.goToToday = () => {
-            state.view = 'calendar';
+            state.view = 'inicio';
             state.selectedDate = null;
             state.currentMonth = new Date();
             state.viewYear = new Date().getFullYear();
@@ -764,321 +787,363 @@ requestPersistentStorage();
             const installBtnHtml = deferredInstallPrompt ? `<button onclick="installPwaApp()" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-theme-500 text-white shadow-sm hover:bg-theme-600 transition">Instalar</button>` : '';
             html += `<div class="app-header px-6 py-4 flex justify-between items-center bg-white dark:bg-darkCard shadow-sm sticky top-0 z-20"><div class="flex items-center gap-2.5 text-theme-500"><button type="button" onclick="goToToday()" aria-label="Ir a Hoy" class="flex items-center gap-2.5 text-left rounded-lg cursor-pointer hover:opacity-80 active:scale-95 transition"><img src="ICO.jpeg" alt="Lunea" class="w-8 h-8 rounded-lg object-cover shadow-sm ring-1 ring-theme-200 dark:ring-theme-800"><h1 class="text-xl font-bold dark:text-darkText">Lunea</h1></button>${offlineBadgeHtml}</div><div class="flex items-center gap-1">${installBtnHtml}<button onclick="toggleBlur()" class="text-slate-400 p-2" aria-label="Modo privacidad">${state.isBlurred ? ICONS.eyeOff : ICONS.eye}</button><button onclick="toggleDarkMode()" class="text-slate-400 p-2" aria-label="Cambiar modo oscuro">${state.darkMode ? ICONS.sun : ICONS.moon}</button></div></div>`;
             const blurClass = state.isBlurred ? 'privacy-blur' : '';
-            html += `<div class="${blurClass}">`; 
+            const activeTab = normalizeMainTab(state.view);
+            html += `<div class="${blurClass} overflow-x-hidden">`;
 
-            if (state.view === 'calendar') {
-                const year = state.currentMonth.getFullYear(), month = state.currentMonth.getMonth();
-                const startDay = new Date(year, month, 1).getDay(), daysInM = new Date(year, month + 1, 0).getDate();
-                const currentCycleLength = cycleLength(user);
-                const todayK = toKey(new Date()), todayAbsCD = getCycleDay(todayK), todayCD = todayAbsCD && currentCycleLength ? ((todayAbsCD - 1) % currentCycleLength) + 1 : null, todayP = getPhase(todayK);
-                const isCurrentMonth = todayK.startsWith(`${year}-${String(month+1).padStart(2,'0')}`);
+            // ==================== SECCIÓN 1: INICIO (RESUMEN + CALENDARIO MENSUAL) ====================
+            const year = state.currentMonth.getFullYear(), month = state.currentMonth.getMonth();
+            const startDay = new Date(year, month, 1).getDay(), daysInM = new Date(year, month + 1, 0).getDate();
+            const currentCycleLength = cycleLength(user);
+            const todayK = toKey(new Date()), todayAbsCD = getCycleDay(todayK), todayCD = todayAbsCD && currentCycleLength ? ((todayAbsCD - 1) % currentCycleLength) + 1 : null, todayP = getPhase(todayK);
+            const isCurrentMonth = todayK.startsWith(`${year}-${String(month+1).padStart(2,'0')}`);
 
-                let alertsHtml = '';
-                if (user.config.pregnancyMode) {
-                    alertsHtml += `<button onclick="setView('pregnancy_tools')" class="w-full mb-4 bg-fuchsia-500 text-white p-4 rounded-[1.5rem] shadow-lg flex justify-between items-center"><div class="flex items-center gap-3"><div class="bg-white/20 p-2 rounded-full">${ICONS.baby}</div><div class="text-left"><div class="font-bold text-sm">Herramientas Maternidad</div><div class="text-[10px] text-fuchsia-100">Pataditas y contracciones</div></div></div>${ICONS.right}</button>`;
-                } else {
-                    if (todayAbsCD && currentCycleLength && todayAbsCD > currentCycleLength) {
-                        alertsHtml += `<div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-[1.5rem] mb-4 border border-orange-200 flex items-start gap-4 shadow-sm"><div class="bg-white dark:bg-orange-900 p-3 rounded-full text-orange-500 shadow-sm">${ICONS.info}</div><div><h4 class="font-bold text-orange-800 dark:text-orange-300 text-sm">Retraso de ${todayAbsCD - currentCycleLength} día(s)</h4><p class="text-[11px] text-orange-600 dark:text-orange-400 mt-0.5">Tu periodo está tardando más de lo habitual.</p></div></div>`;
-                    }
-                    if (user.config.pill) {
-                        const taken = (user.logs[todayK] || {}).pill;
-                        alertsHtml += `<button onclick="updateLog('${todayK}', 'pill')" class="w-full mb-4 p-3 rounded-[1.5rem] border-2 transition ${taken ? 'bg-theme-500 text-white border-theme-500 shadow-md' : 'bg-white dark:bg-darkCard text-theme-500 border-theme-200 dark:border-theme-800'} flex items-center justify-center gap-2 font-bold">${ICONS.pill} ${taken ? 'Pastilla tomada hoy ✅' : '¿Tomaste tu pastilla hoy?'}</button>`;
-                    }
+            let alertsHtml = '';
+            if (user.config.pregnancyMode) {
+                alertsHtml += `<button onclick="setView('pregnancy_tools')" class="w-full bg-fuchsia-500 text-white p-4 rounded-[1.5rem] shadow-lg flex justify-between items-center"><div class="flex items-center gap-3 min-w-0"><div class="bg-white/20 p-2 rounded-full shrink-0">${ICONS.baby}</div><div class="text-left min-w-0"><div class="font-bold text-sm truncate">Herramientas Maternidad</div><div class="text-[10px] text-fuchsia-100 truncate">Pataditas y contracciones</div></div></div>${ICONS.right}</button>`;
+            } else {
+                if (todayAbsCD && currentCycleLength && todayAbsCD > currentCycleLength) {
+                    alertsHtml += `<div class="bg-orange-50 dark:bg-orange-900/20 p-4 rounded-[1.5rem] border border-orange-200 flex items-start gap-4 shadow-sm"><div class="bg-white dark:bg-orange-900 p-3 rounded-full text-orange-500 shadow-sm shrink-0">${ICONS.info}</div><div class="min-w-0"><h4 class="font-bold text-orange-800 dark:text-orange-300 text-sm">Retraso de ${todayAbsCD - currentCycleLength} día(s)</h4><p class="text-[11px] text-orange-600 dark:text-orange-400 mt-0.5">Tu periodo está tardando más de lo habitual.</p></div></div>`;
+                }
+                if (user.config.pill) {
+                    const taken = (user.logs[todayK] || {}).pill;
+                    alertsHtml += `<button onclick="updateLog('${todayK}', 'pill')" class="w-full p-3 rounded-[1.5rem] border-2 transition ${taken ? 'bg-theme-500 text-white border-theme-500 shadow-md' : 'bg-white dark:bg-darkCard text-theme-500 border-theme-200 dark:border-theme-800'} flex items-center justify-center gap-2 font-bold">${ICONS.pill} ${taken ? 'Pastilla tomada hoy ✅' : '¿Tomaste tu pastilla hoy?'}</button>`;
+                }
+            }
+
+            let daysHtml = '';
+            for(let i=0; i<startDay; i++) daysHtml += `<div></div>`;
+            for(let i=1; i<=daysInM; i++) {
+                const k = toKey(new Date(year, month, i)), cd = getCycleDay(k) ? ((getCycleDay(k) - 1) % user.config.cycleLen) + 1 : null, p = getPhase(k), isToday = k === todayK;
+                const log = user.logs[k] || {}, isStart = user.periodHistory?.includes(k);
+                
+                let dots = '';
+                if(p && !user.config.pregnancyMode) dots += `<div class="w-1.5 h-1.5 rounded-full ${p.bg}"></div>`;
+                if(log.pill) dots += `<div class="w-1.5 h-1.5 rounded-full bg-theme-400"></div>`;
+                if(log.pregnancyTest === 'positive') dots += `<div class="w-2 h-2 rounded-full bg-fuchsia-500 border border-white dark:border-darkCard"></div>`;
+                if(log.pregnancyTest === 'negative') dots += `<div class="w-1.5 h-1.5 rounded-full bg-slate-400"></div>`;
+                if(log.symptoms && log.symptoms.length > 0) dots += `<div class="w-1.5 h-1.5 rounded-full bg-purple-500"></div>`;
+                if(log.intimacy && log.intimacy.length > 0) dots += `<div class="w-1.5 h-1.5 rounded-full bg-rose-400 shadow-[0_0_2px_rgba(251,113,133,0.8)]"></div>`;
+                if(isStart && !user.config.pregnancyMode) dots = `<div class="w-2 h-2 rounded-full bg-red-600 border border-white dark:border-darkCard ring-1 ring-red-200"></div>` + dots;
+
+                let fertilityIcon = '';
+                if(!user.config.pregnancyMode && p) {
+                    if(p.risk === 'fertile') fertilityIcon = `<div class="absolute top-1.5 right-1.5 text-fuchsia-400 opacity-80" title="Ventana fértil estimada">${ICONS.sparkles}</div>`;
+                    if(p.risk === 'safe') fertilityIcon = `<div class="absolute top-1.5 right-1.5 text-emerald-400 opacity-70" title="Menor probabilidad estimada; no es anticoncepción">${ICONS.shieldCheck}</div>`;
                 }
 
-                let daysHtml = '';
-                for(let i=0; i<startDay; i++) daysHtml += `<div></div>`;
-                for(let i=1; i<=daysInM; i++) {
-                    const k = toKey(new Date(year, month, i)), cd = getCycleDay(k) ? ((getCycleDay(k) - 1) % user.config.cycleLen) + 1 : null, p = getPhase(k), isToday = k === todayK;
-                    const log = user.logs[k] || {}, isStart = user.periodHistory?.includes(k);
-                    
-                    let dots = '';
-                    if(p && !user.config.pregnancyMode) dots += `<div class="w-1.5 h-1.5 rounded-full ${p.bg}"></div>`;
-                    if(log.pill) dots += `<div class="w-1.5 h-1.5 rounded-full bg-theme-400"></div>`;
-                    if(log.pregnancyTest === 'positive') dots += `<div class="w-2 h-2 rounded-full bg-fuchsia-500 border border-white dark:border-darkCard"></div>`;
-                    if(log.pregnancyTest === 'negative') dots += `<div class="w-1.5 h-1.5 rounded-full bg-slate-400"></div>`;
-                    if(log.symptoms && log.symptoms.length > 0) dots += `<div class="w-1.5 h-1.5 rounded-full bg-purple-500"></div>`;
-                    if(log.intimacy && log.intimacy.length > 0) dots += `<div class="w-1.5 h-1.5 rounded-full bg-rose-400 shadow-[0_0_2px_rgba(251,113,133,0.8)]"></div>`;
-                    if(isStart && !user.config.pregnancyMode) dots = `<div class="w-2 h-2 rounded-full bg-red-600 border border-white dark:border-darkCard ring-1 ring-red-200"></div>` + dots;
+                daysHtml += `<button onclick="selectDate('${k}')" class="h-16 rounded-xl flex flex-col items-center justify-center relative day-cell border ${isToday ? 'border-theme-500 border-2 shadow-md' : (isStart && !user.config.pregnancyMode ? 'border-rose-300 bg-rose-50 dark:bg-rose-900/30' : 'border-slate-100 dark:border-darkBorder')} ${p ? p.light : 'bg-white dark:bg-darkCard'}">${cd && !user.config.pregnancyMode ? `<span class="absolute top-1 left-1.5 text-[9px] font-bold text-slate-300 dark:text-slate-600 font-mono">${cd}</span>` : ''}${fertilityIcon}<span class="text-sm font-bold ${p ? p.t : 'text-slate-600 dark:text-slate-300'}">${i}</span><div class="flex gap-0.5 mt-1 items-center flex-wrap justify-center px-1">${dots}</div></button>`;
+            }
 
-                    let fertilityIcon = '';
-                    if(!user.config.pregnancyMode && p) {
-                        if(p.risk === 'fertile') fertilityIcon = `<div class="absolute top-1.5 right-1.5 text-fuchsia-400 opacity-80" title="Ventana fértil estimada">${ICONS.sparkles}</div>`;
-                        if(p.risk === 'safe') fertilityIcon = `<div class="absolute top-1.5 right-1.5 text-emerald-400 opacity-70" title="Menor probabilidad estimada; no es anticoncepción">${ICONS.shieldCheck}</div>`;
-                    }
+            let topCardHtml = '';
+            if (user.config.pregnancyMode) {
+                const gestationDays = Math.max(0, LuneaCycleUtils.daysBetween(user.config.lastPeriod, todayK) || 0);
+                const weeks = Math.floor(gestationDays / 7);
+                const days = gestationDays % 7;
+                const dueDate = LuneaCycleUtils.dateFromKey(LuneaCycleUtils.addDays(user.config.lastPeriod, 280));
+                const dueDateStr = dueDate ? dueDate.toLocaleDateString('es-ES', {day: 'numeric', month: 'long', year: 'numeric'}) : 'Fecha no disponible';
+                let babySizeStr = BABY_SIZES[0].s;
+                for(let b of BABY_SIZES) if(weeks >= b.w) babySizeStr = b.s;
 
-                    daysHtml += `<button onclick="selectDate('${k}')" class="h-16 rounded-xl flex flex-col items-center justify-center relative day-cell border ${isToday ? 'border-theme-500 border-2 shadow-md' : (isStart && !user.config.pregnancyMode ? 'border-rose-300 bg-rose-50 dark:bg-rose-900/30' : 'border-slate-100 dark:border-darkBorder')} ${p ? p.light : 'bg-white dark:bg-darkCard'}">${cd && !user.config.pregnancyMode ? `<span class="absolute top-1 left-1.5 text-[9px] font-bold text-slate-300 dark:text-slate-600 font-mono">${cd}</span>` : ''}${fertilityIcon}<span class="text-sm font-bold ${p ? p.t : 'text-slate-600 dark:text-slate-300'}">${i}</span><div class="flex gap-0.5 mt-1 items-center flex-wrap justify-center px-1">${dots}</div></button>`;
-                }
+                topCardHtml = `<div class="rounded-[2rem] p-6 text-center bg-gradient-to-br from-fuchsia-50 to-pink-50 dark:from-fuchsia-900/40 dark:to-pink-900/20 shadow-sm border border-fuchsia-100 relative overflow-hidden"><button onclick="shareStatus()" class="absolute top-4 right-4 bg-white/60 dark:bg-darkBg/60 p-2 rounded-full text-fuchsia-500 hover:text-fuchsia-600 transition z-20 shadow-sm" aria-label="Compartir estado">${ICONS.share}</button><div class="absolute -right-4 -top-4 text-fuchsia-100 opacity-50 transform scale-[4]">${ICONS.baby}</div><h2 class="text-xs font-bold uppercase text-fuchsia-500 mb-2 relative z-10">Modo Embarazo</h2><div class="text-5xl font-black text-fuchsia-600 mb-1 relative z-10">${weeks} <span class="text-xl">sem</span></div><div class="text-sm text-fuchsia-500 mb-3 font-bold relative z-10">y ${days} días de gestación</div><div class="inline-block px-4 py-2 rounded-xl text-xs font-bold bg-white text-fuchsia-600 shadow-sm relative z-10 border border-fuchsia-50 mb-3 w-full">👶 Tamaño aprox: <span class="text-sm block mt-1">${babySizeStr}</span></div><div class="inline-block px-4 py-2 rounded-xl text-xs font-bold bg-fuchsia-600 text-white shadow-sm relative z-10 w-full">📅 Posible parto:<br><span class="text-sm">${dueDateStr}</span></div></div>`;
+            } else {
+                topCardHtml = `<div class="rounded-[2rem] p-6 text-center bg-white dark:bg-darkCard shadow-sm border border-slate-100 dark:border-darkBorder relative overflow-hidden"><button onclick="shareStatus()" class="absolute top-4 right-4 bg-slate-50 dark:bg-darkBg/60 p-2 rounded-full text-slate-400 hover:text-theme-500 transition z-20 shadow-sm" aria-label="Compartir estado">${ICONS.share}</button>${todayP && todayP.l === 'Menstruación' ? '<div class="absolute top-0 left-0 w-full h-1 bg-rose-500"></div>' : ''}<h2 class="text-xs font-bold uppercase text-slate-400 dark:text-darkTextMuted mb-2">${new Date().toLocaleDateString('es-ES', {weekday:'long', day:'numeric'})}</h2><div class="text-5xl font-black text-slate-800 dark:text-darkText mb-1">${todayCD || '?'}</div><div class="text-sm text-slate-500 dark:text-darkTextMuted mb-4">Día del Ciclo (Promedio: ${user.config.cycleLen} días)</div>${todayCD ? `<div class="inline-block px-4 py-1 rounded-full text-sm font-bold ${todayP.light} ${todayP.t}">${todayP.l}</div>` : `<button onclick="setView('mas')" class="bg-theme-500 text-white px-4 py-2 rounded animate-pulse shadow-md">Configurar</button>`}</div>`;
+            }
 
-                let topCardHtml = '';
-                if (user.config.pregnancyMode) {
-                    const gestationDays = Math.max(0, LuneaCycleUtils.daysBetween(user.config.lastPeriod, todayK) || 0);
-                    const weeks = Math.floor(gestationDays / 7);
-                    const days = gestationDays % 7;
-                    const dueDate = LuneaCycleUtils.dateFromKey(LuneaCycleUtils.addDays(user.config.lastPeriod, 280));
-                    const dueDateStr = dueDate ? dueDate.toLocaleDateString('es-ES', {day: 'numeric', month: 'long', year: 'numeric'}) : 'Fecha no disponible';
-                    let babySizeStr = BABY_SIZES[0].s;
-                    for(let b of BABY_SIZES) if(weeks >= b.w) babySizeStr = b.s;
+            const dailyTip = user.config.pregnancyMode ? TIPS['Embarazo'] : TIPS[todayP?.l || 'Folicular'];
+            const tipHtml = `<div class="bg-theme-50 dark:bg-theme-900/20 px-4 py-3 rounded-xl border border-theme-100 dark:border-theme-900 flex items-start gap-3"><div class="text-theme-500 mt-0.5 shrink-0">✨</div><div class="text-xs text-theme-700 dark:text-theme-300 font-medium leading-snug min-w-0">${dailyTip}<p class="text-[10px] mt-2">Las fases y fechas son estimaciones, no son un método anticonceptivo ni un diagnóstico médico.</p></div></div>`;
 
-                    topCardHtml = `<div class="rounded-[2rem] p-6 mb-4 text-center bg-gradient-to-br from-fuchsia-50 to-pink-50 dark:from-fuchsia-900/40 dark:to-pink-900/20 shadow-sm border border-fuchsia-100 relative overflow-hidden"><button onclick="shareStatus()" class="absolute top-4 right-4 bg-white/60 dark:bg-darkBg/60 p-2 rounded-full text-fuchsia-500 hover:text-fuchsia-600 transition z-20 shadow-sm">${ICONS.share}</button><div class="absolute -right-4 -top-4 text-fuchsia-100 opacity-50 transform scale-[4]">${ICONS.baby}</div><h2 class="text-xs font-bold uppercase text-fuchsia-500 mb-2 relative z-10">Modo Embarazo</h2><div class="text-5xl font-black text-fuchsia-600 mb-1 relative z-10">${weeks} <span class="text-xl">sem</span></div><div class="text-sm text-fuchsia-500 mb-3 font-bold relative z-10">y ${days} días de gestación</div><div class="inline-block px-4 py-2 rounded-xl text-xs font-bold bg-white text-fuchsia-600 shadow-sm relative z-10 border border-fuchsia-50 mb-3 w-full">👶 Tamaño aprox: <span class="text-sm block mt-1">${babySizeStr}</span></div><div class="inline-block px-4 py-2 rounded-xl text-xs font-bold bg-fuchsia-600 text-white shadow-sm relative z-10 w-full">📅 Posible parto:<br><span class="text-sm">${dueDateStr}</span></div></div>`;
-                } else {
-                    topCardHtml = `<div class="rounded-[2rem] p-6 mb-4 text-center bg-white dark:bg-darkCard shadow-sm border border-slate-100 dark:border-darkBorder relative overflow-hidden"><button onclick="shareStatus()" class="absolute top-4 right-4 bg-slate-50 dark:bg-darkBg/60 p-2 rounded-full text-slate-400 hover:text-theme-500 transition z-20 shadow-sm">${ICONS.share}</button>${todayP && todayP.l === 'Menstruación' ? '<div class="absolute top-0 left-0 w-full h-1 bg-rose-500"></div>' : ''}<h2 class="text-xs font-bold uppercase text-slate-400 dark:text-darkTextMuted mb-2">${new Date().toLocaleDateString('es-ES', {weekday:'long', day:'numeric'})}</h2><div class="text-5xl font-black text-slate-800 dark:text-darkText mb-1">${todayCD || '?'}</div><div class="text-sm text-slate-500 dark:text-darkTextMuted mb-4">Día del Ciclo (Promedio: ${user.config.cycleLen} días)</div>${todayCD ? `<div class="inline-block px-4 py-1 rounded-full text-sm font-bold ${todayP.light} ${todayP.t}">${todayP.l}</div>` : `<button onclick="setView('settings')" class="bg-theme-500 text-white px-4 py-2 rounded animate-pulse shadow-md">Configurar</button>`}</div>`;
-                }
-
-                const dailyTip = user.config.pregnancyMode ? TIPS['Embarazo'] : TIPS[todayP?.l || 'Folicular'];
-                const tipHtml = `<div class="bg-theme-50 dark:bg-theme-900/20 px-4 py-3 rounded-xl mb-6 border border-theme-100 dark:border-theme-900 flex items-start gap-3"><div class="text-theme-500 mt-0.5">✨</div><div class="text-xs text-theme-700 dark:text-theme-300 font-medium leading-snug">${dailyTip}<p class="text-[10px] mt-2">Las fases y fechas son estimaciones, no son un método anticonceptivo ni un diagnóstico médico.</p></div></div>`;
-
-                html += `
-                    <div class="page-content calendar-layout animate-in">
-                        <section class="calendar-summary">${alertsHtml}${topCardHtml}${tipHtml}</section>
-                        <section class="calendar-panel">
+            const inicioSectionHtml = `
+                <section id="section-inicio" class="dashboard-section ${activeTab === 'inicio' ? 'is-active' : ''}" aria-label="Inicio y calendario mensual">
+                    <div class="section-stack">
+                        <div class="calendar-summary">${alertsHtml}${topCardHtml}${tipHtml}</div>
+                        <div class="calendar-panel">
                             <div class="calendar-card p-4 bg-white dark:bg-darkCard rounded-3xl shadow-sm border border-slate-50 dark:border-darkBorder">
-                                <div class="flex justify-between items-center mb-4">
-                                    <button onclick="setMonth(-1)" class="p-2 text-slate-400 dark:text-darkTextMuted">${ICONS.left}</button>
-                                    <div class="text-center">
-                                        <div class="font-bold capitalize text-lg dark:text-darkText">${state.currentMonth.toLocaleDateString('es-ES', {month:'long', year:'numeric'})}</div>
+                                <div class="flex justify-between items-center mb-4 gap-2">
+                                    <button onclick="setMonth(-1)" class="p-2 text-slate-400 dark:text-darkTextMuted shrink-0" aria-label="Mes anterior">${ICONS.left}</button>
+                                    <div class="text-center min-w-0">
+                                        <div class="font-bold capitalize text-lg dark:text-darkText truncate">${state.currentMonth.toLocaleDateString('es-ES', {month:'long', year:'numeric'})}</div>
                                         ${!isCurrentMonth ? `<button onclick="goToToday()" class="mt-1 text-[10px] text-white bg-theme-500 px-3 py-1 rounded-full font-bold shadow-sm">Volver a Hoy</button>` : ''}
                                     </div>
-                                    <button onclick="setMonth(1)" class="p-2 text-slate-400 dark:text-darkTextMuted">${ICONS.right}</button>
+                                    <button onclick="setMonth(1)" class="p-2 text-slate-400 dark:text-darkTextMuted shrink-0" aria-label="Mes siguiente">${ICONS.right}</button>
                                 </div>
                                 <div class="grid grid-cols-7 text-center text-xs text-slate-400 dark:text-darkTextMuted font-bold mb-2">
                                     <span>D</span><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span>
                                 </div>
                                 <div class="calendar-days grid grid-cols-7 gap-1">${daysHtml}</div>
                             </div>
-                        </section>
-                    </div>`;
+                        </div>
+                    </div>
+                </section>`;
+
+            // ==================== SECCIÓN 2: AÑO (CALENDARIO ANUAL) ====================
+            let monthsHtml = '';
+            for(let m=0; m<12; m++) {
+                const date = new Date(state.viewYear, m, 1), daysInM = new Date(state.viewYear, m+1, 0).getDate(), startDay = date.getDay(); 
+                let daysGrid = ''; for(let i=0; i<startDay; i++) daysGrid += `<div></div>`;
+                for(let d=1; d<=daysInM; d++) {
+                    const k = toKey(new Date(state.viewYear, m, d)), p = getPhase(k), isStart = user.periodHistory.includes(k);
+                    let bg = 'bg-slate-100 text-slate-300 dark:bg-slate-800 dark:text-slate-600';
+                    if (user.config.pregnancyMode) bg = 'bg-fuchsia-100 text-fuchsia-500 font-bold';
+                    else if (isStart) bg = 'bg-red-600 text-white font-bold';
+                    else if (p && p.l === 'Menstruación') bg = 'bg-rose-400 text-white';
+                    else if (p && p.l === 'Folicular') bg = 'bg-sky-300 text-sky-900'; 
+                    else if (p && p.l === 'Fértil') bg = 'bg-purple-300 text-purple-900';
+                    else if (p && p.l === 'Ovulación') bg = 'bg-purple-600 text-white font-bold';
+                    daysGrid += `<div class="month-day w-full aspect-square rounded-sm text-[6px] flex items-center justify-center ${bg}">${d}</div>`;
+                }
+                monthsHtml += `<div class="year-month-card bg-white dark:bg-darkCard p-2 rounded-lg border border-slate-100 dark:border-darkBorder shadow-sm"><div class="font-bold text-xs text-center mb-1 capitalize text-slate-700 dark:text-darkText">${date.toLocaleDateString('es-ES',{month:'long'})}</div><div class="month-weekdays grid grid-cols-7 gap-[1px] mb-1">${['D','L','M','M','J','V','S'].map(day => `<div class="text-[6px] text-center text-slate-400 dark:text-darkTextMuted">${day}</div>`).join('')}</div><div class="grid grid-cols-7 gap-[1px]">${daysGrid}</div></div>`;
             }
-            // --- STREAMING_CHUNK:Rendering Settings and Year Views... ---
-            else if (state.view === 'year') {
-                let monthsHtml = '';
-                for(let m=0; m<12; m++) {
-                    const date = new Date(state.viewYear, m, 1), daysInM = new Date(state.viewYear, m+1, 0).getDate(), startDay = date.getDay(); 
-                    let daysGrid = ''; for(let i=0; i<startDay; i++) daysGrid += `<div></div>`;
-                    for(let d=1; d<=daysInM; d++) {
-                        const k = toKey(new Date(state.viewYear, m, d)), p = getPhase(k), isStart = getUser().periodHistory.includes(k);
-                        let bg = 'bg-slate-100 text-slate-300 dark:bg-slate-800 dark:text-slate-600';
-                        if (getUser().config.pregnancyMode) bg = 'bg-fuchsia-100 text-fuchsia-500 font-bold';
-                        else if (isStart) bg = 'bg-red-600 text-white font-bold';
-                        else if (p && p.l === 'Menstruación') bg = 'bg-rose-400 text-white';
-                        else if (p && p.l === 'Folicular') bg = 'bg-sky-300 text-sky-900'; 
-                        else if (p && p.l === 'Fértil') bg = 'bg-purple-300 text-purple-900';
-                        else if (p && p.l === 'Ovulación') bg = 'bg-purple-600 text-white font-bold';
-                        daysGrid += `<div class="month-day w-full aspect-square rounded-sm text-[6px] flex items-center justify-center ${bg}">${d}</div>`;
-                    }
-                    monthsHtml += `<div class="year-month-card bg-white dark:bg-darkCard p-2 rounded-lg border border-slate-100 dark:border-darkBorder shadow-sm"><div class="font-bold text-xs text-center mb-1 capitalize text-slate-700 dark:text-darkText">${date.toLocaleDateString('es-ES',{month:'long'})}</div><div class="month-weekdays grid grid-cols-7 gap-[1px] mb-1">${['D','L','M','M','J','V','S'].map(day => `<div class="text-[6px] text-center text-slate-400 dark:text-darkTextMuted">${day}</div>`).join('')}</div><div class="grid grid-cols-7 gap-[1px]">${daysGrid}</div></div>`;
-                }
-                html += `<div class="page-content year-layout animate-in"><div class="year-header flex justify-between items-center mb-6 sticky top-0 bg-[#f8fafc] dark:bg-darkBg py-2 z-10"><button onclick="setView('calendar')" class="text-slate-600 dark:text-darkText">${ICONS.left}</button><div class="flex gap-4 items-center"><button onclick="setYear(-1)" class="p-2 bg-white dark:bg-darkCard text-slate-700 dark:text-darkText rounded-full shadow-sm">${ICONS.left}</button><h2 class="text-xl font-bold text-slate-800 dark:text-darkText">${state.viewYear}</h2><button onclick="setYear(1)" class="p-2 bg-white dark:bg-darkCard text-slate-700 dark:text-darkText rounded-full shadow-sm">${ICONS.right}</button></div><div class="w-6"></div></div><div class="months-grid grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">${monthsHtml}</div></div>`;
+
+            const anioSectionHtml = `
+                <section id="section-anio" class="dashboard-section ${activeTab === 'anio' ? 'is-active' : ''}" aria-label="Vista anual">
+                    <div class="section-stack">
+                        <div class="bg-white dark:bg-darkCard p-4 sm:p-5 rounded-3xl shadow-sm border border-slate-50 dark:border-darkBorder">
+                            <div class="section-heading mb-4">
+                                <h2 class="text-lg font-bold text-slate-800 dark:text-darkText flex items-center gap-2"><span class="text-theme-500">${ICONS.grid}</span> Calendario Anual</h2>
+                                <div class="flex gap-2 items-center shrink-0">
+                                    <button onclick="setYear(-1)" class="p-2 bg-slate-50 dark:bg-darkBg text-slate-700 dark:text-darkText rounded-full border border-slate-100 dark:border-darkBorder" aria-label="Año anterior">${ICONS.left}</button>
+                                    <span class="text-base font-black text-slate-800 dark:text-darkText min-w-[3.2rem] text-center">${state.viewYear}</span>
+                                    <button onclick="setYear(1)" class="p-2 bg-slate-50 dark:bg-darkBg text-slate-700 dark:text-darkText rounded-full border border-slate-100 dark:border-darkBorder" aria-label="Año siguiente">${ICONS.right}</button>
+                                </div>
+                            </div>
+                            <div class="months-grid grid gap-3">${monthsHtml}</div>
+                        </div>
+                    </div>
+                </section>`;
+
+            // ==================== SECCIÓN 3: SALUD (ANALÍTICA, PLANIFICACIÓN, BUSCADOR, PDF, GUÍA) ====================
+            let bbtLogs = Object.entries(user.logs).filter(([k, v]) => v.bbt).sort((a,b) => a[0].localeCompare(b[0])).slice(-8);
+            let bbtChartHtml = '';
+            if(bbtLogs.length > 1) {
+                const minBbt = Math.min(...bbtLogs.map(l => parseFloat(l[1].bbt))) - 0.2;
+                const maxBbt = Math.max(...bbtLogs.map(l => parseFloat(l[1].bbt))) + 0.2;
+                const range = maxBbt - minBbt;
+                const pts = bbtLogs.map((l, i) => `${(i / (bbtLogs.length - 1)) * 100},${100 - (((parseFloat(l[1].bbt) - minBbt) / range) * 100)}`).join(' ');
+                
+                const avgBbt = (bbtLogs.reduce((acc, val) => acc + parseFloat(val[1].bbt), 0) / bbtLogs.length).toFixed(1);
+                const avgY = 100 - (((avgBbt - minBbt) / range) * 100);
+
+                bbtChartHtml = `<div class="mt-6 border-t border-slate-100 dark:border-darkBorder pt-4"><h4 class="text-xs font-bold text-slate-500 dark:text-darkTextMuted flex items-center gap-1">${ICONS.thermometer} Temperatura Basal (BBT)</h4><p class="text-[10px] text-slate-400 dark:text-darkTextMuted mb-4 leading-tight">Línea base: ${avgBbt}°C. Un aumento sostenido sobre esta línea confirma ovulación.</p><svg viewBox="0 -10 100 120" class="w-full h-24 overflow-visible"><line x1="0" y1="${avgY}" x2="100" y2="${avgY}" stroke="#cbd5e1" stroke-dasharray="2,2" stroke-width="1.5"/><polyline points="${pts}" fill="none" stroke="var(--theme-500)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${bbtLogs.map((l, i) => `<circle cx="${(i / (bbtLogs.length - 1)) * 100}" cy="${100 - (((parseFloat(l[1].bbt) - minBbt) / range) * 100)}" r="4" fill="var(--theme-500)" stroke="white" stroke-width="1.5"/><text x="${(i / (bbtLogs.length - 1)) * 100}" y="${100 - (((parseFloat(l[1].bbt) - minBbt) / range) * 100) - 8}" text-anchor="middle" fill="var(--theme-700)" font-size="7" font-weight="bold">${l[1].bbt}</text>`).join('')}</svg><div class="flex justify-between mt-2 text-[8px] text-slate-400 dark:text-darkTextMuted">${bbtLogs.map(l => `<span>${l[0].split('-').slice(1).join('/')}</span>`).join('')}</div></div>`;
             }
-            else if (state.view === 'settings') {
-                const user = getUser();
-                let bbtLogs = Object.entries(user.logs).filter(([k, v]) => v.bbt).sort((a,b) => a[0].localeCompare(b[0])).slice(-8);
-                let bbtChartHtml = '';
-                if(bbtLogs.length > 1) {
-                    const minBbt = Math.min(...bbtLogs.map(l => parseFloat(l[1].bbt))) - 0.2;
-                    const maxBbt = Math.max(...bbtLogs.map(l => parseFloat(l[1].bbt))) + 0.2;
-                    const range = maxBbt - minBbt;
-                    const pts = bbtLogs.map((l, i) => `${(i / (bbtLogs.length - 1)) * 100},${100 - (((parseFloat(l[1].bbt) - minBbt) / range) * 100)}`).join(' ');
-                    
-                    const avgBbt = (bbtLogs.reduce((acc, val) => acc + parseFloat(val[1].bbt), 0) / bbtLogs.length).toFixed(1);
-                    const avgY = 100 - (((avgBbt - minBbt) / range) * 100);
 
-                    bbtChartHtml = `<div class="mt-6 border-t border-slate-100 dark:border-darkBorder pt-4"><h4 class="text-xs font-bold text-slate-500 dark:text-darkTextMuted flex items-center gap-1">${ICONS.thermometer} Temperatura Basal (BBT)</h4><p class="text-[10px] text-slate-400 dark:text-darkTextMuted mb-4 leading-tight">Línea base: ${avgBbt}°C. Un aumento sostenido sobre esta línea confirma ovulación.</p><svg viewBox="0 -10 100 120" class="w-full h-24 overflow-visible"><line x1="0" y1="${avgY}" x2="100" y2="${avgY}" stroke="#cbd5e1" stroke-dasharray="2,2" stroke-width="1.5"/><polyline points="${pts}" fill="none" stroke="var(--theme-500)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>${bbtLogs.map((l, i) => `<circle cx="${(i / (bbtLogs.length - 1)) * 100}" cy="${100 - (((parseFloat(l[1].bbt) - minBbt) / range) * 100)}" r="4" fill="var(--theme-500)" stroke="white" stroke-width="1.5"/><text x="${(i / (bbtLogs.length - 1)) * 100}" y="${100 - (((parseFloat(l[1].bbt) - minBbt) / range) * 100) - 8}" text-anchor="middle" fill="var(--theme-700)" font-size="7" font-weight="bold">${l[1].bbt}</text>`).join('')}</svg><div class="flex justify-between mt-2 text-[8px] text-slate-400 dark:text-darkTextMuted">${bbtLogs.map(l => `<span>${l[0].split('-').slice(1).join('/')}</span>`).join('')}</div></div>`;
-                }
-
-                let chartBarsHtml = '';
-                if(user.periodHistory && user.periodHistory.length > 1) {
-                    const sorted = [...user.periodHistory].sort((a,b) => new Date(a) - new Date(b));
-                    const lengths = [];
-                    for(let i=1; i<sorted.length; i++) lengths.push(LuneaCycleUtils.daysBetween(sorted[i-1], sorted[i]));
-                    const displayLengths = lengths.filter(days => days >= 15 && days <= 60).slice(-8);
-                    if(displayLengths.length > 0) {
-                        const maxLen = Math.max(...displayLengths, 35);
-                        chartBarsHtml = displayLengths.map((len, idx) => {
-                            const h = (len / maxLen) * 100, isAvg = len >= user.config.cycleLen - 2 && len <= user.config.cycleLen + 2;
-                            return `<div class="flex flex-col items-center justify-end h-32 w-8 group"><span class="text-[8px] font-bold text-slate-400 mb-1 opacity-0 group-hover:opacity-100 transition">${len}d</span><div class="w-full rounded-t-md ${isAvg ? 'bg-theme-400' : 'bg-slate-200 dark:bg-slate-700'} bar-grow" style="height: ${h}%; animation-delay: ${idx * 0.1}s"></div><span class="text-[10px] mt-2 font-bold text-slate-500">C${idx+1}</span></div>`;
-                        }).join('');
-                    }
-                }
-                if(!chartBarsHtml) chartBarsHtml = `<div class="w-full text-center text-sm text-slate-400 dark:text-darkTextMuted py-8">Registra al menos 2 periodos para ver tu gráfica.</div>`;
-
-                let monthlyStats = {};
-                let totalPainCount = 0;
-                Object.entries(user.logs).forEach(([dKey, lData]) => {
-                    if (lData.intimacy && lData.intimacy.length > 0) {
-                        const monthKey = dKey.substring(0, 7); // Formato YYYY-MM
-                        if (!monthlyStats[monthKey]) monthlyStats[monthKey] = { rhythm: 0, pain: 0, phases: { 'Folicular': 0, 'Fértil': 0, 'Ovulación': 0, 'Lútea': 0, 'Menstruación': 0 } };
-                        if (lData.intimacy.some(i => ['protected', 'unprotected', 'solo', 'high_libido'].includes(i))) {
-                            monthlyStats[monthKey].rhythm++;
-                            const phase = getPhase(dKey);
-                            if (phase && monthlyStats[monthKey].phases[phase.l] !== undefined) monthlyStats[monthKey].phases[phase.l]++;
-                        }
-                        if (lData.intimacy.includes('pain')) { monthlyStats[monthKey].pain++; totalPainCount++; }
-                    }
-                });
-
-                const sortedMonths = Object.keys(monthlyStats).sort().reverse();
-                let intimacyHistoryHtml = '';
-                if (sortedMonths.length === 0) {
-                    intimacyHistoryHtml = `<div class="text-center text-xs text-slate-400 py-6 italic border border-dashed border-slate-200 dark:border-darkBorder rounded-xl bg-slate-50 dark:bg-darkBg">Aún no hay registros íntimos.</div>`;
-                } else {
-                    intimacyHistoryHtml = sortedMonths.map(mKey => {
-                        const stats = monthlyStats[mKey];
-                        
-                        // ANALÍTICA DE DESGLOSE (NUEVO)
-                        const activePhases = Object.entries(stats.phases).filter(([p, count]) => count > 0).sort((a, b) => b[1] - a[1]);
-                        
-                        let topPhaseText = '-';
-                        let phasesBreakdownHtml = '<span class="text-[8px] text-slate-400">Sin desglose</span>';
-                        
-                        if (activePhases.length > 0) {
-                            const maxCount = activePhases[0][1];
-                            const tops = activePhases.filter(ap => ap[1] === maxCount).map(ap => ap[0]);
-                            topPhaseText = tops.join(', '); // Maneja empates mostrando múltiples top
-
-                            phasesBreakdownHtml = activePhases.map(([p, count]) => {
-                                let pColor = 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
-                                if(p==='Menstruación') pColor = 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300';
-                                else if(p==='Folicular') pColor = 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300';
-                                else if(p==='Fértil' || p==='Ovulación') pColor = 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300';
-                                else if(p==='Lútea') pColor = 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300';
-                                return `<span class="inline-block ${pColor} px-1.5 py-0.5 rounded-md text-[8px] font-bold mr-1 mb-1 border border-opacity-20 border-current">${p}: ${count}</span>`;
-                            }).join('');
-                        }
-
-                        const [y, m] = mKey.split('-');
-                        const monthName = new Date(y, m - 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
-                        let painBadge = stats.pain > 0 ? `<div class="text-[9px] text-amber-600 bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 rounded-full mt-1 inline-block font-bold">⚠️ ${stats.pain} reporte(s) de dolor</div>` : '';
-                        
-                        return `<div class="bg-rose-50 dark:bg-rose-900/10 p-3 rounded-xl border border-rose-100 dark:border-rose-900/50 mb-2 last:mb-0">
-                                    <div class="flex justify-between items-start mb-2">
-                                        <div class="flex-1">
-                                            <div class="text-sm font-bold text-rose-700 dark:text-rose-400 capitalize">${monthName}</div>
-                                            ${painBadge}
-                                        </div>
-                                        <div class="text-right border-l border-rose-200 dark:border-rose-800/50 pl-3">
-                                            <div class="text-[10px] text-rose-500 dark:text-rose-400 uppercase font-bold tracking-wider mb-0.5 flex justify-end items-center gap-1">Ritmo: <span class="text-xl font-black text-rose-600 dark:text-rose-300 ml-1">${stats.rhythm}</span></div>
-                                            <div class="text-[9px] text-purple-600 dark:text-purple-400 font-bold leading-tight max-w-[80px]">Top: <br>${topPhaseText}</div>
-                                        </div>
-                                    </div>
-                                    <div class="pt-2 border-t border-rose-100 dark:border-rose-800/50">
-                                        <div class="text-[8px] text-rose-400 dark:text-rose-500/70 uppercase tracking-wider mb-1 font-bold">Distribución analítica:</div>
-                                        <div class="flex flex-wrap">${phasesBreakdownHtml}</div>
-                                    </div>
-                                </div>`;
+            let chartBarsHtml = '';
+            if(user.periodHistory && user.periodHistory.length > 1) {
+                const sorted = [...user.periodHistory].sort((a,b) => new Date(a) - new Date(b));
+                const lengths = [];
+                for(let i=1; i<sorted.length; i++) lengths.push(LuneaCycleUtils.daysBetween(sorted[i-1], sorted[i]));
+                const displayLengths = lengths.filter(days => days >= 15 && days <= 60).slice(-8);
+                if(displayLengths.length > 0) {
+                    const maxLen = Math.max(...displayLengths, 35);
+                    chartBarsHtml = displayLengths.map((len, idx) => {
+                        const h = (len / maxLen) * 100, isAvg = len >= user.config.cycleLen - 2 && len <= user.config.cycleLen + 2;
+                        return `<div class="flex flex-col items-center justify-end h-32 w-8 group"><span class="text-[8px] font-bold text-slate-400 mb-1 opacity-0 group-hover:opacity-100 transition">${len}d</span><div class="w-full rounded-t-md ${isAvg ? 'bg-theme-400' : 'bg-slate-200 dark:bg-slate-700'} bar-grow" style="height: ${h}%; animation-delay: ${idx * 0.1}s"></div><span class="text-[10px] mt-2 font-bold text-slate-500">C${idx+1}</span></div>`;
                     }).join('');
                 }
+            }
+            if(!chartBarsHtml) chartBarsHtml = `<div class="w-full text-center text-sm text-slate-400 dark:text-darkTextMuted py-8">Registra al menos 2 periodos para ver tu gráfica.</div>`;
 
-                let extraStats = '';
-                if (totalPainCount > 0) extraStats = `<div class="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 shadow-sm">⚠️ <b>Alerta Histórica:</b> Tienes ${totalPainCount} registro(s) de dolor íntimo acumulado. Si es frecuente (dispareunia), recuerda consultarlo con un profesional.</div>`;
-
-                let intimacyStatsHtml = `<div class="mt-6 border-t border-slate-100 dark:border-darkBorder pt-4"><h4 class="text-xs font-bold text-slate-500 dark:text-darkTextMuted mb-4 flex items-center gap-1">🔥 Sexualidad y Ciclo (Mensual)</h4>${extraStats}<div class="max-h-60 overflow-y-auto pr-1 custom-scroll mb-3">${intimacyHistoryHtml}</div><div class="bg-slate-50 dark:bg-darkBg p-3 rounded-xl mt-3 border border-slate-100 dark:border-darkBorder space-y-2"><p class="text-[10px] text-slate-600 dark:text-darkTextMuted leading-relaxed">🔍 <b>¿De dónde salen estos datos?</b><br>• <b>Tu Ritmo:</b> Días en el mes con actividad íntima o "Deseo Alto".<br>• <b>Distribución:</b> El desglose exacto de cuántas veces ocurrió esto según tu fase hormonal.</p><div class="border-t border-slate-200 dark:border-darkBorder my-1"></div><p class="text-[10px] text-slate-500 dark:text-darkTextMuted leading-relaxed">💡 <b>Recuerda:</b> Tu ritmo cambia mes a mes por estrés, cansancio o emociones. No hay número "normal", lo importante es tu bienestar.</p></div></div>`;
-                
-                const insightsHtml = `<div class="mt-6 border-t border-slate-100 dark:border-darkBorder pt-4"><h4 class="text-xs font-bold text-slate-500 dark:text-darkTextMuted mb-4 flex items-center gap-1">${ICONS.lightbulb} Descubrimientos (Insights)</h4>${generateInsightsHtml(user)}</div>`;
-
-                let planningHtml = '';
-                if (!user.config.pregnancyMode) {
-                    const length = cycleLength(user);
-                    const todayKey = toKey(new Date());
-                    if (!length || !LuneaCycleUtils.isDateKey(user.config.lastPeriod)) {
-                        planningHtml = '<div class="p-4 text-center text-sm text-slate-600 dark:text-darkTextMuted">Configura una fecha válida y un ciclo de 15 a 50 días para ver estimaciones.</div>';
-                    } else {
-                        let currentPeriod = user.config.lastPeriod;
-                        while (LuneaCycleUtils.addDays(currentPeriod, length) < todayKey) {
-                            currentPeriod = LuneaCycleUtils.addDays(currentPeriod, length);
-                        }
-                        if (LuneaCycleUtils.addDays(currentPeriod, length - 14) < todayKey) {
-                            currentPeriod = LuneaCycleUtils.addDays(currentPeriod, length);
-                        }
-                        for (let i = 0; i < 3; i++) {
-                            const projectedPeriod = LuneaCycleUtils.addDays(currentPeriod, i * length);
-                            const projectedOvulation = LuneaCycleUtils.addDays(projectedPeriod, length - 14);
-                            const projectedDue = LuneaCycleUtils.addDays(projectedPeriod, 280);
-                            const periodDate = LuneaCycleUtils.dateFromKey(projectedPeriod);
-                            const ovulationDate = LuneaCycleUtils.dateFromKey(projectedOvulation);
-                            const dueDate = LuneaCycleUtils.dateFromKey(projectedDue);
-                            planningHtml += `<div class="flex items-center justify-between p-3 border-b border-slate-100 dark:border-darkBorder last:border-0"><div><div class="text-xs font-bold text-theme-500 capitalize">Ciclo de ${periodDate.toLocaleDateString('es-ES', { month: 'long' })}</div><div class="text-[10px] text-slate-500 mt-0.5">Ovulación estimada: ${ovulationDate.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</div></div><div class="text-right"><div class="text-[10px] text-slate-400">Parto estimado</div><div class="text-sm font-black text-slate-700 dark:text-darkText">${dueDate.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })}</div></div></div>`;
-                        }
+            let monthlyStats = {};
+            let totalPainCount = 0;
+            Object.entries(user.logs).forEach(([dKey, lData]) => {
+                if (lData.intimacy && lData.intimacy.length > 0) {
+                    const monthKey = dKey.substring(0, 7);
+                    if (!monthlyStats[monthKey]) monthlyStats[monthKey] = { rhythm: 0, pain: 0, phases: { 'Folicular': 0, 'Fértil': 0, 'Ovulación': 0, 'Lútea': 0, 'Menstruación': 0 } };
+                    if (lData.intimacy.some(i => ['protected', 'unprotected', 'solo', 'high_libido'].includes(i))) {
+                        monthlyStats[monthKey].rhythm++;
+                        const phase = getPhase(dKey);
+                        if (phase && monthlyStats[monthKey].phases[phase.l] !== undefined) monthlyStats[monthKey].phases[phase.l]++;
                     }
-                } else { planningHtml = `<div class="text-center py-4 text-sm text-theme-500 font-bold">Estás en Modo Embarazo. 🎉</div>`; }
-
-                const guideHtml = Object.entries(PHASE_INFO).map(([phase, info]) => `<div class="flex gap-3 mb-4 last:mb-0"><div class="w-4 h-4 rounded-full ${info.color} flex-shrink-0 mt-1"></div><div><div class="font-bold text-sm text-slate-800 dark:text-darkText">${phase}</div><div class="text-xs text-slate-500 dark:text-darkTextMuted leading-tight">${info.desc}</div></div></div>`).join('');
-                
-                let usersHtml = state.users.map(u => `<div class="flex justify-between items-center py-3 border-b border-slate-50 dark:border-darkBorder last:border-0"><div class="flex items-center gap-3"><div class="w-8 h-8 rounded-full bg-theme-100 text-theme-600 font-bold flex justify-center items-center">${escapeHtml((u.name || '?')[0])}</div><div><button onclick="switchUser('${u.id}')" class="font-bold ${u.id===state.currentUserId?'text-theme-600':'text-slate-700 dark:text-darkText'}">${escapeHtml(u.name)}</button><div class="text-[10px] text-slate-400">ID: ${escapeHtml(u.id.substr(0,4))}</div></div></div><div class="flex gap-2"><button onclick="editUser('${u.id}')" class="p-2 text-blue-500 bg-blue-50 rounded-lg">${ICONS.edit}</button>${state.users.length>1?`<button onclick="deleteUser('${u.id}')" class="p-2 text-red-500 bg-red-50 rounded-lg">${ICONS.trash}</button>`:''}</div></div>`).join('');
-                
-                let historyHtml = '<div class="text-center py-4 text-slate-400 italic text-sm">No hay registros aún.</div>';
-                if(user.periodHistory?.length > 0) {
-                     historyHtml = [...user.periodHistory].sort((a,b) => new Date(b) - new Date(a)).map(d => `<div class="flex justify-between items-center text-sm py-2 border-b border-slate-50 dark:border-darkBorder"><span class="font-mono text-slate-600 dark:text-darkText">${d}</span><div class="flex items-center gap-2"><span class="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-1 rounded-full">Inicio</span><button onclick="deleteHistoryItem('${d}')" class="text-slate-400 hover:text-red-500 p-1">${ICONS.trash}</button></div></div>`).join('');
+                    if (lData.intimacy.includes('pain')) { monthlyStats[monthKey].pain++; totalPainCount++; }
                 }
+            });
 
-                const sortedUniqueHistory = [...new Set((user.periodHistory || []).filter(LuneaCycleUtils.isDateKey))].sort();
-                const validCycleLengths = [];
-                for (let idx = 1; idx < sortedUniqueHistory.length; idx++) {
-                    const diff = LuneaCycleUtils.daysBetween(sortedUniqueHistory[idx - 1], sortedUniqueHistory[idx]);
-                    if (diff >= 15 && diff <= 50) validCycleLengths.push(diff);
-                }
-                let regularityHtml = '';
-                if (validCycleLengths.length >= 2) {
-                    const minLen = Math.min(...validCycleLengths);
-                    const maxLen = Math.max(...validCycleLengths);
-                    const spread = maxLen - minLen;
-                    const isRegular = spread <= 7;
-                    regularityHtml = `<div class="mt-3 pt-3 border-t border-theme-100 dark:border-theme-800/60 flex flex-wrap items-center justify-center gap-2 text-xs">
-                        <span class="px-2.5 py-0.5 rounded-full font-bold ${isRegular ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'}">${isRegular ? 'Ciclo Regular' : 'Ciclo Variable'}</span>
-                        <span class="text-slate-600 dark:text-darkTextMuted">Rango: <b>${minLen}–${maxLen} días</b> (variación ${spread} d)</span>
-                    </div>`;
+            const sortedMonths = Object.keys(monthlyStats).sort().reverse();
+            let intimacyHistoryHtml = '';
+            if (sortedMonths.length === 0) {
+                intimacyHistoryHtml = `<div class="text-center text-xs text-slate-400 py-6 italic border border-dashed border-slate-200 dark:border-darkBorder rounded-xl bg-slate-50 dark:bg-darkBg">Aún no hay registros íntimos.</div>`;
+            } else {
+                intimacyHistoryHtml = sortedMonths.map(mKey => {
+                    const stats = monthlyStats[mKey];
+                    const activePhases = Object.entries(stats.phases).filter(([p, count]) => count > 0).sort((a, b) => b[1] - a[1]);
+                    let topPhaseText = '-';
+                    let phasesBreakdownHtml = '<span class="text-[8px] text-slate-400">Sin desglose</span>';
+                    
+                    if (activePhases.length > 0) {
+                        const maxCount = activePhases[0][1];
+                        const tops = activePhases.filter(ap => ap[1] === maxCount).map(ap => ap[0]);
+                        topPhaseText = tops.join(', ');
+
+                        phasesBreakdownHtml = activePhases.map(([p, count]) => {
+                            let pColor = 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300';
+                            if(p==='Menstruación') pColor = 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300';
+                            else if(p==='Folicular') pColor = 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300';
+                            else if(p==='Fértil' || p==='Ovulación') pColor = 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300';
+                            else if(p==='Lútea') pColor = 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300';
+                            return `<span class="inline-block ${pColor} px-1.5 py-0.5 rounded-md text-[8px] font-bold mr-1 mb-1 border border-opacity-20 border-current">${p}: ${count}</span>`;
+                        }).join('');
+                    }
+
+                    const [y, m] = mKey.split('-');
+                    const monthName = new Date(y, m - 1).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
+                    let painBadge = stats.pain > 0 ? `<div class="text-[9px] text-amber-600 bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 rounded-full mt-1 inline-block font-bold">⚠️ ${stats.pain} reporte(s) de dolor</div>` : '';
+                    
+                    return `<div class="bg-rose-50 dark:bg-rose-900/10 p-3 rounded-xl border border-rose-100 dark:border-rose-900/50 mb-2 last:mb-0">
+                                <div class="flex justify-between items-start mb-2 gap-2">
+                                    <div class="flex-1 min-w-0">
+                                        <div class="text-sm font-bold text-rose-700 dark:text-rose-400 capitalize truncate">${monthName}</div>
+                                        ${painBadge}
+                                    </div>
+                                    <div class="text-right border-l border-rose-200 dark:border-rose-800/50 pl-3 shrink-0">
+                                        <div class="text-[10px] text-rose-500 dark:text-rose-400 uppercase font-bold tracking-wider mb-0.5 flex justify-end items-center gap-1">Ritmo: <span class="text-xl font-black text-rose-600 dark:text-rose-300 ml-1">${stats.rhythm}</span></div>
+                                        <div class="text-[9px] text-purple-600 dark:text-purple-400 font-bold leading-tight max-w-[80px]">Top: <br>${topPhaseText}</div>
+                                    </div>
+                                </div>
+                                <div class="pt-2 border-t border-rose-100 dark:border-rose-800/50">
+                                    <div class="text-[8px] text-rose-400 dark:text-rose-500/70 uppercase tracking-wider mb-1 font-bold">Distribución analítica:</div>
+                                    <div class="flex flex-wrap">${phasesBreakdownHtml}</div>
+                                </div>
+                            </div>`;
+                }).join('');
+            }
+
+            let extraStats = '';
+            if (totalPainCount > 0) extraStats = `<div class="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 shadow-sm">⚠️ <b>Alerta Histórica:</b> Tienes ${totalPainCount} registro(s) de dolor íntimo acumulado. Si es frecuente (dispareunia), recuerda consultarlo con un profesional.</div>`;
+
+            let intimacyStatsHtml = `<div class="mt-6 border-t border-slate-100 dark:border-darkBorder pt-4"><h4 class="text-xs font-bold text-slate-500 dark:text-darkTextMuted mb-4 flex items-center gap-1">🔥 Sexualidad y Ciclo (Mensual)</h4>${extraStats}<div class="max-h-60 overflow-y-auto pr-1 custom-scroll mb-3">${intimacyHistoryHtml}</div><div class="bg-slate-50 dark:bg-darkBg p-3 rounded-xl mt-3 border border-slate-100 dark:border-darkBorder space-y-2"><p class="text-[10px] text-slate-600 dark:text-darkTextMuted leading-relaxed">🔍 <b>¿De dónde salen estos datos?</b><br>• <b>Tu Ritmo:</b> Días en el mes con actividad íntima o "Deseo Alto".<br>• <b>Distribución:</b> El desglose exacto de cuántas veces ocurrió esto según tu fase hormonal.</p><div class="border-t border-slate-200 dark:border-darkBorder my-1"></div><p class="text-[10px] text-slate-500 dark:text-darkTextMuted leading-relaxed">💡 <b>Recuerda:</b> Tu ritmo cambia mes a mes por estrés, cansancio o emociones. No hay número "normal", lo importante es tu bienestar.</p></div></div>`;
+            
+            const insightsHtml = `<div class="mt-6 border-t border-slate-100 dark:border-darkBorder pt-4"><h4 class="text-xs font-bold text-slate-500 dark:text-darkTextMuted mb-4 flex items-center gap-1">${ICONS.lightbulb} Descubrimientos (Insights)</h4>${generateInsightsHtml(user)}</div>`;
+
+            let planningHtml = '';
+            if (!user.config.pregnancyMode) {
+                const length = cycleLength(user);
+                const todayKey = toKey(new Date());
+                if (!length || !LuneaCycleUtils.isDateKey(user.config.lastPeriod)) {
+                    planningHtml = '<div class="p-4 text-center text-sm text-slate-600 dark:text-darkTextMuted">Configura una fecha válida y un ciclo de 15 a 50 días para ver estimaciones.</div>';
                 } else {
-                    regularityHtml = `<div class="mt-2 text-[11px] text-slate-500 dark:text-darkTextMuted">Registra al menos 3 inicios de periodo para analizar regularidad.</div>`;
+                    let currentPeriod = user.config.lastPeriod;
+                    while (LuneaCycleUtils.addDays(currentPeriod, length) < todayKey) {
+                        currentPeriod = LuneaCycleUtils.addDays(currentPeriod, length);
+                    }
+                    if (LuneaCycleUtils.addDays(currentPeriod, length - 14) < todayKey) {
+                        currentPeriod = LuneaCycleUtils.addDays(currentPeriod, length);
+                    }
+                    for (let i = 0; i < 3; i++) {
+                        const projectedPeriod = LuneaCycleUtils.addDays(currentPeriod, i * length);
+                        const projectedOvulation = LuneaCycleUtils.addDays(projectedPeriod, length - 14);
+                        const projectedDue = LuneaCycleUtils.addDays(projectedPeriod, 280);
+                        const periodDate = LuneaCycleUtils.dateFromKey(projectedPeriod);
+                        const ovulationDate = LuneaCycleUtils.dateFromKey(projectedOvulation);
+                        const dueDate = LuneaCycleUtils.dateFromKey(projectedDue);
+                        planningHtml += `<div class="flex items-center justify-between gap-2 p-3 border-b border-slate-100 dark:border-darkBorder last:border-0"><div class="min-w-0"><div class="text-xs font-bold text-theme-500 capitalize">Ciclo de ${periodDate.toLocaleDateString('es-ES', { month: 'long' })}</div><div class="text-[10px] text-slate-500 mt-0.5">Ovulación estimada: ${ovulationDate.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</div></div><div class="text-right shrink-0"><div class="text-[10px] text-slate-400">Parto estimado</div><div class="text-sm font-black text-slate-700 dark:text-darkText">${dueDate.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })}</div></div></div>`;
+                    }
                 }
+            } else { planningHtml = `<div class="text-center py-4 text-sm text-theme-500 font-bold">Estás en Modo Embarazo. 🎉</div>`; }
 
-                const allLoggedSymptoms = [...new Set(Object.values(user.logs || {}).flatMap(l => l && l.symptoms ? l.symptoms : []))].sort();
-                const symptomFilterChipsHtml = allLoggedSymptoms.length > 0
-                    ? `<div class="flex flex-wrap gap-1.5 mb-3">
-                        <button type="button" onclick="setLogSymptomFilter('')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border transition ${!logSymptomFilter ? 'bg-theme-500 text-white border-theme-500' : 'bg-slate-50 dark:bg-darkBg text-slate-600 dark:text-darkTextMuted border-slate-200 dark:border-darkBorder'}">Todos</button>
-                        ${allLoggedSymptoms.map(s => `<button type="button" onclick="setLogSymptomFilter('${s}')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border capitalize transition ${logSymptomFilter === s ? 'bg-theme-500 text-white border-theme-500' : 'bg-slate-50 dark:bg-darkBg text-slate-600 dark:text-darkTextMuted border-slate-200 dark:border-darkBorder'}">${escapeHtml(s.replace('_', ' '))}</button>`).join('')}
-                    </div>`
-                    : '';
+            const guideHtml = Object.entries(PHASE_INFO).map(([phase, info]) => `<div class="flex gap-3 mb-4 last:mb-0"><div class="w-4 h-4 rounded-full ${info.color} flex-shrink-0 mt-1"></div><div class="min-w-0"><div class="font-bold text-sm text-slate-800 dark:text-darkText">${phase}</div><div class="text-xs text-slate-500 dark:text-darkTextMuted leading-tight">${info.desc}</div></div></div>`).join('');
+            
+            let usersHtml = state.users.map(u => `<div class="flex justify-between items-center gap-2 py-3 border-b border-slate-50 dark:border-darkBorder last:border-0"><div class="flex items-center gap-3 min-w-0"><div class="w-8 h-8 rounded-full bg-theme-100 text-theme-600 font-bold flex justify-center items-center shrink-0">${escapeHtml((u.name || '?')[0])}</div><div class="min-w-0"><button onclick="switchUser('${u.id}')" class="font-bold truncate max-w-full block ${u.id===state.currentUserId?'text-theme-600':'text-slate-700 dark:text-darkText'}">${escapeHtml(u.name)}</button><div class="text-[10px] text-slate-400">ID: ${escapeHtml(u.id.substr(0,4))}</div></div></div><div class="flex gap-2 shrink-0"><button onclick="editUser('${u.id}')" class="p-2 text-blue-500 bg-blue-50 rounded-lg">${ICONS.edit}</button>${state.users.length>1?`<button onclick="deleteUser('${u.id}')" class="p-2 text-red-500 bg-red-50 rounded-lg">${ICONS.trash}</button>`:''}</div></div>`).join('');
+            
+            let historyHtml = '<div class="text-center py-4 text-slate-400 italic text-sm">No hay registros aún.</div>';
+            if(user.periodHistory?.length > 0) {
+                 historyHtml = [...user.periodHistory].sort((a,b) => new Date(b) - new Date(a)).map(d => `<div class="flex justify-between items-center text-sm py-2 border-b border-slate-50 dark:border-darkBorder"><span class="font-mono text-slate-600 dark:text-darkText">${d}</span><div class="flex items-center gap-2"><span class="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-1 rounded-full">Inicio</span><button onclick="deleteHistoryItem('${d}')" class="text-slate-400 hover:text-red-500 p-1">${ICONS.trash}</button></div></div>`).join('');
+            }
 
-                html += `
-                    <div class="page-content settings-layout animate-in">
-                        <div class="settings-heading flex justify-between mb-6 text-slate-800 dark:text-darkText"><button onclick="setView('calendar')">${ICONS.left}</button><h2 class="text-xl font-bold">Perfil y Ajustes</h2><div></div></div>
-                        
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center"><span class="text-theme-500">${ICONS.history}</span> Panel de Salud</h3><div class="bg-theme-50 dark:bg-theme-900/20 p-4 rounded-xl mb-4 text-center"><div class="text-xs text-theme-500 font-bold uppercase tracking-wider">Ciclo Promedio Actual</div><div class="text-3xl font-black text-theme-700 dark:text-theme-300 my-1">${user.config.cycleLen} <span class="text-sm font-normal text-theme-500">días</span></div>${regularityHtml}</div><h4 class="text-xs font-bold text-slate-400 text-center">Variación de ciclos</h4><div class="flex items-end justify-around h-40 border-b border-slate-200 pb-2 gap-2">${chartBarsHtml}</div>${bbtChartHtml}${insightsHtml}${intimacyStatsHtml}</div>
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-2 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center"><span class="text-fuchsia-500">${ICONS.baby}</span> Planificación Familiar</h3><p class="text-xs text-slate-400 mb-4 leading-snug">Posibles fechas de parto si concibes en tus próximos ciclos.</p><div class="bg-slate-50 dark:bg-darkBg rounded-xl border border-slate-100 dark:border-darkBorder">${planningHtml}</div></div>
-                        
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
+            const sortedUniqueHistory = [...new Set((user.periodHistory || []).filter(LuneaCycleUtils.isDateKey))].sort();
+            const validCycleLengths = [];
+            for (let idx = 1; idx < sortedUniqueHistory.length; idx++) {
+                const diff = LuneaCycleUtils.daysBetween(sortedUniqueHistory[idx - 1], sortedUniqueHistory[idx]);
+                if (diff >= 15 && diff <= 50) validCycleLengths.push(diff);
+            }
+            let regularityHtml = '';
+            if (validCycleLengths.length >= 2) {
+                const minLen = Math.min(...validCycleLengths);
+                const maxLen = Math.max(...validCycleLengths);
+                const spread = maxLen - minLen;
+                const isRegular = spread <= 7;
+                regularityHtml = `<div class="mt-3 pt-3 border-t border-theme-100 dark:border-theme-800/60 flex flex-wrap items-center justify-center gap-2 text-xs">
+                    <span class="px-2.5 py-0.5 rounded-full font-bold ${isRegular ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'}">${isRegular ? 'Ciclo Regular' : 'Ciclo Variable'}</span>
+                    <span class="text-slate-600 dark:text-darkTextMuted">Rango: <b>${minLen}–${maxLen} días</b> (variación ${spread} d)</span>
+                </div>`;
+            } else {
+                regularityHtml = `<div class="mt-2 text-[11px] text-slate-500 dark:text-darkTextMuted">Registra al menos 3 inicios de periodo para analizar regularidad.</div>`;
+            }
+
+            const allLoggedSymptoms = [...new Set(Object.values(user.logs || {}).flatMap(l => l && l.symptoms ? l.symptoms : []))].sort();
+            const symptomFilterChipsHtml = allLoggedSymptoms.length > 0
+                ? `<div class="flex flex-wrap gap-1.5 mb-3">
+                    <button type="button" onclick="setLogSymptomFilter('')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border transition ${!logSymptomFilter ? 'bg-theme-500 text-white border-theme-500' : 'bg-slate-50 dark:bg-darkBg text-slate-600 dark:text-darkTextMuted border-slate-200 dark:border-darkBorder'}">Todos</button>
+                    ${allLoggedSymptoms.map(s => `<button type="button" onclick="setLogSymptomFilter('${s}')" class="px-2.5 py-1 rounded-full text-[10px] font-bold border capitalize transition ${logSymptomFilter === s ? 'bg-theme-500 text-white border-theme-500' : 'bg-slate-50 dark:bg-darkBg text-slate-600 dark:text-darkTextMuted border-slate-200 dark:border-darkBorder'}">${escapeHtml(s.replace('_', ' '))}</button>`).join('')}
+                </div>`
+                : '';
+
+            const saludSectionHtml = `
+                <section id="section-salud" class="dashboard-section ${activeTab === 'salud' ? 'is-active' : ''}" aria-label="Salud y análisis">
+                    <div class="section-stack">
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center"><span class="text-theme-500">${ICONS.history}</span> Panel de Salud</h3><div class="bg-theme-50 dark:bg-theme-900/20 p-4 rounded-xl mb-4 text-center"><div class="text-xs text-theme-500 font-bold uppercase tracking-wider">Ciclo Promedio Actual</div><div class="text-3xl font-black text-theme-700 dark:text-theme-300 my-1">${user.config.cycleLen} <span class="text-sm font-normal text-theme-500">días</span></div>${regularityHtml}</div><h4 class="text-xs font-bold text-slate-400 text-center">Variación de ciclos</h4><div class="flex items-end justify-around h-40 border-b border-slate-200 pb-2 gap-2">${chartBarsHtml}</div>${bbtChartHtml}${insightsHtml}${intimacyStatsHtml}</div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-2 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center"><span class="text-fuchsia-500">${ICONS.baby}</span> Planificación Familiar</h3><p class="text-xs text-slate-400 mb-4 leading-snug">Posibles fechas de parto si concibes en tus próximos ciclos.</p><div class="bg-slate-50 dark:bg-darkBg rounded-xl border border-slate-100 dark:border-darkBorder">${planningHtml}</div></div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
+                            <h3 class="font-bold mb-3 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-indigo-500">🔎 Buscar en Notas y Síntomas</h3>
+                            <input type="search" value="${escapeHtml(logSearchQuery)}" oninput="updateLogSearch(this.value)" placeholder="Buscar por palabra, fecha (YYYY-MM-DD) o síntoma..." class="w-full p-3 mb-3 rounded-xl border border-slate-200 dark:border-darkBorder bg-slate-50 dark:bg-darkBg text-sm text-slate-700 dark:text-darkText focus:outline-none focus:border-theme-500">
+                            ${symptomFilterChipsHtml}
+                            <div id="logSearchResults" class="max-h-60 overflow-y-auto pr-1 custom-scroll">${buildLogSearchResultsHtml(user)}</div>
+                        </div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 flex gap-2 items-center text-rose-500 text-lg">Historial</h3><div class="max-h-64 overflow-y-auto pr-2 custom-scroll">${historyHtml}</div></div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center"><span class="text-rose-500">${ICONS.fileText}</span> Reporte Médico</h3><button onclick="setView('pdf')" class="w-full py-3 bg-theme-50 text-theme-600 font-bold rounded-xl border border-theme-200 transition shadow-sm">Configurar y Descargar PDF</button></div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
+                            <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-purple-500">${ICONS.info} Guía del Ciclo</h3>
+                            <div class="bg-slate-50 dark:bg-darkBg p-4 rounded-xl border border-slate-100 dark:border-darkBorder">${guideHtml}</div>
+                            <div class="mt-4 p-4 bg-slate-50 dark:bg-darkBg rounded-xl border border-slate-100 dark:border-darkBorder space-y-3">
+                                <div class="flex gap-3 items-center text-fuchsia-400">${ICONS.sparkles}<span class="text-xs font-bold text-slate-700 dark:text-darkText">Estrellas: Alta Fertilidad (Posible embarazo)</span></div>
+                                <div class="flex gap-3 items-center text-emerald-400">${ICONS.shieldCheck}<span class="text-xs font-bold text-slate-700 dark:text-darkText">Escudo: Menor probabilidad estimada (no anticoncepción)</span></div>
+                            </div>
+                            <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-darkTextMuted">Las predicciones del ciclo pueden variar y no garantizan días sin posibilidad de embarazo. No uses esta app como método anticonceptivo ni como diagnóstico.</p>
+                        </div>
+                    </div>
+                </section>`;
+
+            // ==================== SECCIÓN 4: MÁS (AJUSTES, PERFILES, NOTIFICACIONES, DRIVE, RESPALDO) ====================
+            const notificationBadgeHtml = (() => {
+                const supported = 'Notification' in window;
+                const perm = supported ? Notification.permission : 'unsupported';
+                const statusMap = {
+                    granted: { text: 'Permiso concedido', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800' },
+                    denied: { text: 'Bloqueadas por el navegador (habilítalas en ajustes del sitio)', cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:border-rose-800' },
+                    default: { text: 'Permiso pendiente de confirmación', cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800' },
+                    unsupported: { text: 'Este navegador no soporta notificaciones locales', cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700' }
+                };
+                const badge = statusMap[perm] || statusMap.default;
+                return `<div class="mb-3 px-3 py-2 rounded-xl border text-xs font-semibold ${badge.cls}">${badge.text}</div>`;
+            })();
+
+            const masSectionHtml = `
+                <section id="section-mas" class="dashboard-section ${activeTab === 'mas' ? 'is-active' : ''}" aria-label="Más opciones y ajustes">
+                    <div class="section-stack">
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
                             <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg">Tema de la App</h3>
                             <div class="flex justify-between gap-2">
-                                <button onclick="updateConfig('theme', 'rose')" class="w-12 h-12 rounded-full bg-rose-500 shadow-md ${user.config.theme === 'rose' ? 'ring-4 ring-rose-200 dark:ring-rose-800' : 'opacity-50'} transition"></button>
-                                <button onclick="updateConfig('theme', 'lavender')" class="w-12 h-12 rounded-full bg-violet-500 shadow-md ${user.config.theme === 'lavender' ? 'ring-4 ring-violet-200 dark:ring-violet-800' : 'opacity-50'} transition"></button>
-                                <button onclick="updateConfig('theme', 'emerald')" class="w-12 h-12 rounded-full bg-emerald-500 shadow-md ${user.config.theme === 'emerald' ? 'ring-4 ring-emerald-200 dark:ring-emerald-800' : 'opacity-50'} transition"></button>
-                                <button onclick="updateConfig('theme', 'orange')" class="w-12 h-12 rounded-full bg-orange-500 shadow-md ${user.config.theme === 'orange' ? 'ring-4 ring-orange-200 dark:ring-orange-800' : 'opacity-50'} transition"></button>
+                                <button onclick="updateConfig('theme', 'rose')" aria-label="Tema rosa" class="w-12 h-12 rounded-full bg-rose-500 shadow-md ${user.config.theme === 'rose' ? 'ring-4 ring-rose-200 dark:ring-rose-800' : 'opacity-50'} transition"></button>
+                                <button onclick="updateConfig('theme', 'lavender')" aria-label="Tema lavanda" class="w-12 h-12 rounded-full bg-violet-500 shadow-md ${user.config.theme === 'lavender' ? 'ring-4 ring-violet-200 dark:ring-violet-800' : 'opacity-50'} transition"></button>
+                                <button onclick="updateConfig('theme', 'emerald')" aria-label="Tema esmeralda" class="w-12 h-12 rounded-full bg-emerald-500 shadow-md ${user.config.theme === 'emerald' ? 'ring-4 ring-emerald-200 dark:ring-emerald-800' : 'opacity-50'} transition"></button>
+                                <button onclick="updateConfig('theme', 'orange')" aria-label="Tema naranja" class="w-12 h-12 rounded-full bg-orange-500 shadow-md ${user.config.theme === 'orange' ? 'ring-4 ring-orange-200 dark:ring-orange-800' : 'opacity-50'} transition"></button>
                             </div>
                         </div>
 
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center"><span class="text-rose-500">${ICONS.fileText}</span> Reporte Médico</h3><button onclick="setView('pdf')" class="w-full py-3 bg-theme-50 text-theme-600 font-bold rounded-xl border border-theme-200 transition shadow-sm">Configurar y Descargar PDF</button></div>
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg">Configuración del Ciclo</h3><div class="space-y-4 text-sm"><label class="block"><span class="text-slate-500 text-xs font-bold uppercase">Último Periodo</span><input type="date" value="${user.config.lastPeriod}" onchange="updateConfig('lastPeriod', this.value)" class="border border-slate-200 dark:border-darkBorder p-3 rounded-xl w-full mt-1 bg-slate-50 dark:bg-darkBg dark:text-white focus:outline-none"/></label><div class="flex gap-4"><label class="flex-1"><span class="text-slate-500 text-xs font-bold uppercase">Ciclo (Días)</span><input type="number" value="${user.config.cycleLen}" onchange="updateConfig('cycleLen', this.value)" class="border border-slate-200 dark:border-darkBorder p-3 rounded-xl w-full mt-1 bg-slate-50 dark:bg-darkBg dark:text-white focus:outline-none"/></label><label class="flex-1"><span class="text-slate-500 text-xs font-bold uppercase">Sangrado</span><input type="number" value="${user.config.periodLen}" onchange="updateConfig('periodLen', this.value)" class="border border-slate-200 dark:border-darkBorder p-3 rounded-xl w-full mt-1 bg-slate-50 dark:bg-darkBg dark:text-white focus:outline-none"/></label></div><div class="pt-2 border-t border-slate-100 dark:border-darkBorder mt-4 space-y-3"><label class="flex items-center gap-3 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-theme-50 transition ${user.config.pregnancyMode || user.config.perimenopauseMode ? 'opacity-50 pointer-events-none' : ''}"><input type="checkbox" ${user.config.pill ? 'checked' : ''} onchange="updateConfig('pill', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-theme-500"><div class="flex flex-col"><span class="font-bold text-slate-700 dark:text-darkText">Pastilla Anticonceptiva</span></div></label><label class="flex items-center gap-3 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-fuchsia-50 transition"><input type="checkbox" ${user.config.pregnancyMode ? 'checked' : ''} onchange="updateConfig('pregnancyMode', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-fuchsia-500"><div class="flex flex-col"><span class="font-bold ${user.config.pregnancyMode ? 'text-fuchsia-600' : 'text-slate-700 dark:text-darkText'}">Modo Embarazo</span></div></label><label class="flex items-center gap-3 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-teal-50 transition"><input type="checkbox" ${user.config.perimenopauseMode ? 'checked' : ''} onchange="updateConfig('perimenopauseMode', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-teal-500"><div class="flex flex-col"><span class="font-bold ${user.config.perimenopauseMode ? 'text-teal-600' : 'text-slate-700 dark:text-darkText'}">Transición / Perimenopausia</span></div></label></div></div></div>
-                        
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg">Configuración del Ciclo</h3><div class="space-y-4 text-sm"><label class="block"><span class="text-slate-500 text-xs font-bold uppercase">Último Periodo</span><input type="date" value="${user.config.lastPeriod}" onchange="updateConfig('lastPeriod', this.value)" class="border border-slate-200 dark:border-darkBorder p-3 rounded-xl w-full mt-1 bg-slate-50 dark:bg-darkBg dark:text-white focus:outline-none"/></label><div class="flex gap-4"><label class="flex-1 min-w-0"><span class="text-slate-500 text-xs font-bold uppercase">Ciclo (Días)</span><input type="number" value="${user.config.cycleLen}" onchange="updateConfig('cycleLen', this.value)" class="border border-slate-200 dark:border-darkBorder p-3 rounded-xl w-full mt-1 bg-slate-50 dark:bg-darkBg dark:text-white focus:outline-none"/></label><label class="flex-1 min-w-0"><span class="text-slate-500 text-xs font-bold uppercase">Sangrado</span><input type="number" value="${user.config.periodLen}" onchange="updateConfig('periodLen', this.value)" class="border border-slate-200 dark:border-darkBorder p-3 rounded-xl w-full mt-1 bg-slate-50 dark:bg-darkBg dark:text-white focus:outline-none"/></label></div><div class="pt-2 border-t border-slate-100 dark:border-darkBorder mt-4 space-y-3"><label class="flex items-center gap-3 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-theme-50 transition ${user.config.pregnancyMode || user.config.perimenopauseMode ? 'opacity-50 pointer-events-none' : ''}"><input type="checkbox" ${user.config.pill ? 'checked' : ''} onchange="updateConfig('pill', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-theme-500"><div class="flex flex-col min-w-0"><span class="font-bold text-slate-700 dark:text-darkText">Pastilla Anticonceptiva</span></div></label><label class="flex items-center gap-3 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-fuchsia-50 transition"><input type="checkbox" ${user.config.pregnancyMode ? 'checked' : ''} onchange="updateConfig('pregnancyMode', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-fuchsia-500"><div class="flex flex-col min-w-0"><span class="font-bold ${user.config.pregnancyMode ? 'text-fuchsia-600' : 'text-slate-700 dark:text-darkText'}">Modo Embarazo</span></div></label><label class="flex items-center gap-3 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-teal-50 transition"><input type="checkbox" ${user.config.perimenopauseMode ? 'checked' : ''} onchange="updateConfig('perimenopauseMode', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-teal-500"><div class="flex flex-col min-w-0"><span class="font-bold ${user.config.perimenopauseMode ? 'text-teal-600' : 'text-slate-700 dark:text-darkText'}">Transición / Perimenopausia</span></div></label></div></div></div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
                             <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-blue-500">${ICONS.bell} Notificaciones PWA</h3>
-                            ${(() => {
-                                const supported = 'Notification' in window;
-                                const perm = supported ? Notification.permission : 'unsupported';
-                                const statusMap = {
-                                    granted: { text: 'Permiso concedido', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800' },
-                                    denied: { text: 'Bloqueadas por el navegador (habilítalas en ajustes del sitio)', cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:border-rose-800' },
-                                    default: { text: 'Permiso pendiente de confirmación', cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800' },
-                                    unsupported: { text: 'Este navegador no soporta notificaciones locales', cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700' }
-                                };
-                                const badge = statusMap[perm] || statusMap.default;
-                                return `<div class="mb-3 px-3 py-2 rounded-xl border text-xs font-semibold ${badge.cls}">${badge.text}</div>`;
-                            })()}
-                            <label class="flex items-center justify-between p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20 transition">
-                                <div class="flex flex-col">
+                            ${notificationBadgeHtml}
+                            <label class="flex items-center justify-between gap-2 p-3 border border-slate-200 dark:border-darkBorder rounded-xl cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20 transition">
+                                <div class="flex flex-col min-w-0">
                                     <span class="font-bold text-slate-700 dark:text-darkText">Recordatorio Diario</span>
                                     <span class="text-[10px] text-slate-400">Aviso local para registrar tu día</span>
                                 </div>
-                                <input type="checkbox" ${user.config.dailyReminder ? 'checked' : ''} onchange="updateConfig('dailyReminder', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-blue-500">
+                                <input type="checkbox" ${user.config.dailyReminder ? 'checked' : ''} onchange="updateConfig('dailyReminder', this.checked ? 'true' : 'false')" class="w-5 h-5 accent-blue-500 shrink-0">
                             </label>
                             <div class="mt-3 flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-darkBg border border-slate-100 dark:border-darkBorder">
                                 <label class="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-darkTextMuted">
@@ -1089,25 +1154,19 @@ requestPersistentStorage();
                             </div>
                         </div>
 
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
-                            <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-purple-500">${ICONS.info} Guía del Ciclo</h3>
-                            <div class="bg-slate-50 dark:bg-darkBg p-4 rounded-xl border border-slate-100 dark:border-darkBorder">${guideHtml}</div>
-                            <div class="mt-4 p-4 bg-slate-50 dark:bg-darkBg rounded-xl border border-slate-100 dark:border-darkBorder space-y-3">
-                                <div class="flex gap-3 items-center text-fuchsia-400">${ICONS.sparkles}<span class="text-xs font-bold text-slate-700 dark:text-darkText">Estrellas: Alta Fertilidad (Posible embarazo)</span></div>
-                                <div class="flex gap-3 items-center text-emerald-400">${ICONS.shieldCheck}<span class="text-xs font-bold text-slate-700 dark:text-darkText">Escudo: Menor probabilidad estimada (no anticoncepción)</span></div>
-                            </div>
-                            <p class="mt-3 text-xs leading-relaxed text-slate-600 dark:text-darkTextMuted">Las predicciones del ciclo pueden variar y no garantizan días sin posibilidad de embarazo. No uses esta app como método anticonceptivo ni como diagnóstico.</p>
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder"><div class="flex justify-between mb-4 items-center"><h3 class="font-bold text-lg text-slate-800 dark:text-darkText">Usuarios</h3><button onclick="addUser()" class="text-white bg-theme-500 p-1 rounded-lg">${ICONS.plus}</button></div><div class="flex flex-col">${usersHtml}</div></div>
+
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
+                            <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-blue-500">${ICONS.lock} Seguridad PIN</h3>
+                            ${state.pin ? `<div class="flex justify-between items-center bg-blue-50 dark:bg-blue-900/20 p-4 rounded-xl border border-blue-100"><div class="flex gap-3 items-center"><div class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div><span class="text-sm font-bold text-blue-900 dark:text-blue-300">App Protegida</span></div><button onclick="removePin()" class="text-red-500 text-sm font-bold underline">Eliminar</button></div>` : `<button onclick="startPinSetup()" class="w-full py-3 border-2 border-dashed border-slate-200 dark:border-darkBorder rounded-xl text-slate-500 font-bold flex items-center justify-center gap-2">${ICONS.plus} Crear PIN de Acceso</button>`}
+                            <p class="text-xs text-slate-600 dark:text-darkTextMuted mt-3">El PIN bloquea la interfaz, pero no cifra los datos guardados en este dispositivo.</p>
                         </div>
 
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><div class="flex justify-between mb-4 items-center"><h3 class="font-bold text-lg text-slate-800 dark:text-darkText">Usuarios</h3><button onclick="addUser()" class="text-white bg-theme-500 p-1 rounded-lg">${ICONS.plus}</button></div><div class="flex flex-col">${usersHtml}</div></div>
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 flex gap-2 items-center text-rose-500 text-lg">Historial</h3><div class="max-h-64 overflow-y-auto pr-2 custom-scroll">${historyHtml}</div></div>
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder"><h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-blue-500">${ICONS.lock} Seguridad PIN</h3>${state.pin ? `<div class="flex justify-between items-center bg-blue-50 dark:bg-blue-900/20 p-4 rounded-xl border border-blue-100"><div class="flex gap-3 items-center"><div class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div><span class="text-sm font-bold text-blue-900 dark:text-blue-300">App Protegida</span></div><button onclick="removePin()" class="text-red-500 text-sm font-bold underline">Eliminar</button></div>` : `<button onclick="startPinSetup()" class="w-full py-3 border-2 border-dashed border-slate-200 dark:border-darkBorder rounded-xl text-slate-500 font-bold flex items-center justify-center gap-2">${ICONS.plus} Crear PIN de Acceso</button>`}</div>
-                        <p class="text-xs text-slate-600 dark:text-darkTextMuted -mt-4 mb-6 px-1">El PIN bloquea la interfaz, pero no cifra los datos guardados en este dispositivo.</p>
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
                             <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-blue-500">${ICONS.download} Respaldo en Google Drive</h3>
                             <div class="mb-4 p-3 rounded-xl bg-slate-50 dark:bg-darkBg border border-slate-100 dark:border-darkBorder">
                                 <div class="text-[10px] uppercase font-bold text-slate-400">Cuenta vinculada</div>
-                                <div id="driveAccount" class="text-sm font-bold text-slate-700 dark:text-darkText">${window.getDriveAccountHtml()}</div>
+                                <div id="driveAccount" class="text-sm font-bold text-slate-700 dark:text-darkText break-all">${window.getDriveAccountHtml()}</div>
                                 <p id="driveStatus" role="status" aria-live="polite" class="text-xs text-slate-500 mt-1">${window.getDriveStatus()}</p>
                             </div>
                             <p class="text-xs text-slate-600 dark:text-darkTextMuted mb-4">Guarda tus datos directamente en tu cuenta de Google Drive para restaurarlos desde cualquier dispositivo. Se conservan hasta 10 versiones.</p>
@@ -1129,14 +1188,8 @@ requestPersistentStorage();
                                 <button id="recoverLocalBackupButton" onclick="restaurarCopiaLocalPrevia()" class="hidden py-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 text-sm font-bold">Recuperar copia local anterior</button>
                             </div>
                         </div>
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
-                            <h3 class="font-bold mb-3 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-indigo-500">🔎 Buscar en Notas y Síntomas</h3>
-                            <input type="search" value="${escapeHtml(logSearchQuery)}" oninput="updateLogSearch(this.value)" placeholder="Buscar por palabra, fecha (YYYY-MM-DD) o síntoma..." class="w-full p-3 mb-3 rounded-xl border border-slate-200 dark:border-darkBorder bg-slate-50 dark:bg-darkBg text-sm text-slate-700 dark:text-darkText focus:outline-none focus:border-theme-500">
-                            ${symptomFilterChipsHtml}
-                            <div id="logSearchResults" class="max-h-60 overflow-y-auto pr-1 custom-scroll">${buildLogSearchResultsHtml(user)}</div>
-                        </div>
 
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-slate-50 dark:border-darkBorder">
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-slate-50 dark:border-darkBorder">
                             <h3 class="font-bold mb-4 text-slate-800 dark:text-darkText text-lg flex gap-2 items-center text-emerald-500">${ICONS.download} Respaldo</h3>
                             <div class="grid grid-cols-2 gap-4">
                                 <button onclick="exportData()" class="flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-darkBg border border-slate-200 dark:border-darkBorder gap-2"><div class="text-emerald-500">${ICONS.download}</div><span class="text-xs font-bold text-slate-700 dark:text-darkText">Exportar</span></button>
@@ -1144,7 +1197,7 @@ requestPersistentStorage();
                             </div>
                         </div>
 
-                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm mb-6 border border-rose-100 dark:border-rose-900/40">
+                        <div class="bg-white dark:bg-darkCard p-5 rounded-2xl shadow-sm border border-rose-100 dark:border-rose-900/40">
                             <h3 class="font-bold mb-2 text-rose-600 dark:text-rose-400 text-lg flex gap-2 items-center">${ICONS.trash} Reinicio Seguro</h3>
                             <p class="text-xs text-slate-500 dark:text-darkTextMuted mb-4">Acciones protegidas con doble confirmación. Te recomendamos exportar un respaldo antes de borrar datos.</p>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1152,17 +1205,47 @@ requestPersistentStorage();
                                 <button type="button" onclick="confirmHardReset()" class="py-2.5 px-3 rounded-xl border border-rose-300 bg-rose-50 dark:bg-rose-900/20 text-rose-700 dark:text-rose-300 text-xs font-bold">Reiniciar toda la app</button>
                             </div>
                         </div>
-                        <div class="settings-footer text-center opacity-60 mb-12"><div class="flex flex-wrap justify-center gap-4 mb-3"><button onclick="openTutorial()" class="underline text-sm text-slate-600 dark:text-darkTextMuted">Ver Tutorial de Nuevo</button><button onclick="playIntro()" class="underline text-sm text-slate-600 dark:text-darkTextMuted">🎬 Ver Presentación</button></div><p class="text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider">CREADO Y DISEÑADO POR JUAN MIGUEL RÍOS REDONDO</p></div>
-                    </div>`;
-            }
-            
+                    </div>
+                </section>`;
+
+            const footerHtml = `
+                <footer class="dashboard-footer opacity-70">
+                    <div class="flex flex-wrap justify-center gap-4 mb-2">
+                        <button onclick="openTutorial()" class="underline text-sm text-slate-600 dark:text-darkTextMuted">Ver Tutorial de Nuevo</button>
+                        <button onclick="playIntro()" class="underline text-sm text-slate-600 dark:text-darkTextMuted">🎬 Ver Presentación</button>
+                    </div>
+                    <p class="text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wider">CREADO Y DISEÑADO POR JUAN MIGUEL RÍOS REDONDO</p>
+                </footer>`;
+
+            html += `
+                <main class="page-content">
+                    <div class="dashboard-layout animate-in">
+                        <div class="dashboard-column">
+                            ${inicioSectionHtml}
+                            ${anioSectionHtml}
+                        </div>
+                        <div class="dashboard-column">
+                            ${saludSectionHtml}
+                            ${masSectionHtml}
+                        </div>
+                        ${footerHtml}
+                    </div>
+                </main>`;
+
             html += `</div>`; 
 
             // --- STREAMING_CHUNK:Rendering Detail Modal and Bootstrapping... ---
             if (state.view !== 'locked' && state.view !== 'setup_pin' && state.view !== 'pdf' && state.view !== 'pregnancy_tools') {
-                const activeClass = "text-theme-500 dark:text-theme-400 scale-110 transition-transform";
-                const inactiveClass = "text-slate-300 dark:text-slate-500";
-                html += `<div class="app-navigation fixed bottom-0 w-full bg-white/90 dark:bg-darkCard/90 backdrop-blur-md border-t border-slate-100 dark:border-darkBorder flex justify-around p-2 pb-6 z-40 transition-colors"><button onclick="setView('calendar')" class="flex flex-col items-center p-2 ${state.view === 'calendar' ? activeClass : inactiveClass}">${ICONS.calendar} <span class="text-[10px] font-bold mt-1">Hoy</span></button><button onclick="setView('year')" class="flex flex-col items-center p-2 ${state.view === 'year' ? activeClass : inactiveClass}">${ICONS.grid} <span class="text-[10px] font-bold mt-1">Año</span></button><button onclick="setView('settings')" class="flex flex-col items-center p-2 ${state.view === 'settings' ? activeClass : inactiveClass}">${ICONS.settings} <span class="text-[10px] font-bold mt-1">Ajustes</span></button></div>`;
+                const navTabs = [
+                    { id: 'inicio', label: 'Inicio', icon: ICONS.calendar },
+                    { id: 'anio', label: 'Año', icon: ICONS.grid },
+                    { id: 'salud', label: 'Salud', icon: ICONS.activity },
+                    { id: 'mas', label: 'Más', icon: ICONS.settings }
+                ];
+                html += `<nav class="app-navigation" aria-label="Navegación principal">${navTabs.map(tab => {
+                    const isActive = activeTab === tab.id;
+                    return `<button type="button" onclick="setView('${tab.id}')" class="app-nav-item ${isActive ? 'is-active' : ''}" aria-current="${isActive ? 'page' : 'false'}">${tab.icon}<span class="app-nav-label">${tab.label}</span></button>`;
+                }).join('')}</nav>`;
             }
 
             if (state.selectedDate) {
